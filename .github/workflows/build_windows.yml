@@ -122,9 +122,9 @@ jobs:
         with:
           name: netcatty-windows
           path: |
-            release/*.exe
-            release/*.msi
+            # release/*.exe
+            # release/*.msi
             release/*.zip
-            release/*.yml
-            release/*.blockmap
+            # release/*.yml
+            # release/*.blockmap
           if-no-files-found: ignore
