@@ -156,7 +156,7 @@ class PluginByteStreamBroker {
       reason: String(socket.authorizationError || "UNTRUSTED_CERT").slice(0, 256),
     });
     const decision = await raceWithAbort(
-      Promise.resolve(this.confirmTlsCert(certInfo, state, context)),
+      Promise.resolve(this.confirmTlsCert(certInfo, state, { ...context, signal: state.controller.signal })),
       state.controller.signal,
     );
     await this.active(state, context);
@@ -216,6 +216,7 @@ class PluginByteStreamBroker {
       await this.active(state, context);
       state.connectTimer = setTimeout(() => this.finish(state,
         failure("deadlineExceeded", "Byte stream connect timeout")), state.limits.connectMs);
+      state.connectTimer.unref?.();
       let socket;
       const effectiveServername = servername ?? (net.isIP(target.host) ? undefined : target.host);
       if (hostTransport) {
@@ -270,6 +271,8 @@ class PluginByteStreamBroker {
       if (!hostTransport) await raceWithAbort(new Promise((resolve) => socket.once(
         target.transport === "tls" ? "secureConnect" : "connect", resolve,
       )), state.controller.signal);
+      clearTimeout(state.connectTimer);
+      state.connectTimer = null;
       await this.active(state, context);
       if (target.transport === "tls" && !socket.authorized) {
         if (!allowSelfSigned) {
@@ -277,7 +280,6 @@ class PluginByteStreamBroker {
         }
         await this.#verifyUntrustedTlsSocket(socket, state, context, effectiveServername);
       }
-      clearTimeout(state.connectTimer);
       state.lifetimeTimer = setTimeout(() => this.finish(state,
         failure("deadlineExceeded", "Byte stream lifetime exceeded")), state.limits.lifetimeMs);
       state.lifetimeTimer.unref?.();
@@ -330,9 +332,7 @@ class PluginByteStreamBroker {
         highWaterMark: LIMITS.bufferBytes,
         ...(effectiveServername ? { servername: effectiveServername } : {}),
         ...(caPem ? { ca: caPem } : {}),
-        ...(effectiveServername
-          ? { checkServerIdentity: (_name, certificate) => tls.checkServerIdentity(effectiveServername, certificate) }
-          : {}),
+        checkServerIdentity: (_name, certificate) => tls.checkServerIdentity(effectiveServername ?? state.host, certificate),
       };
       this.assertCommit(state, context);
       const tlsSocket = this.connectTls(tlsParams);
@@ -359,21 +359,30 @@ class PluginByteStreamBroker {
 
       clearTimeout(upgradeTimer);
       upgradeTimer = null;
-      await this.active(state, context);
+      // Keep error/close guarded while awaiting interactive TLS cert verification
+      // so a peer reset during confirmation cannot emit an unhandled socket error.
+      const onPendingTlsError = () => this.finish(state, failure("unavailable", "Byte stream transport failed"));
+      const onPendingTlsClose = () => this.finish(state, failure("unavailable", "Byte stream closed during TLS verification"));
+      tlsSocket.on("error", onPendingTlsError);
+      tlsSocket.on("close", onPendingTlsClose);
+      try {
+        await this.active(state, context);
 
-      if (!tlsSocket.authorized) {
-        if (!allowSelfSigned) {
-          tlsSocket.destroy();
-          throw failure("permissionDenied", "Byte stream TLS validation failed");
-        }
-        try {
+        if (!tlsSocket.authorized) {
+          if (!allowSelfSigned) {
+            throw failure("permissionDenied", "Byte stream TLS validation failed");
+          }
           await this.#verifyUntrustedTlsSocket(tlsSocket, state, context, effectiveServername);
-        } catch (err) {
-          tlsSocket.destroy();
-          throw err;
         }
+      } catch (err) {
+        tlsSocket.off("error", onPendingTlsError);
+        tlsSocket.off("close", onPendingTlsClose);
+        tlsSocket.destroy();
+        throw err;
       }
 
+      tlsSocket.off("error", onPendingTlsError);
+      tlsSocket.off("close", onPendingTlsClose);
       rawSocket.off("error", ignoreRawError);
       state.socket = tlsSocket;
       state.isTls = true;

@@ -20,19 +20,36 @@ export const parseOptionalPortInput = (value: string): number | undefined =>
 
 export const resolvePrimaryProtocolSwitchPort = (
   currentPort: number | undefined,
-  nextProtocol: "ssh" | "telnet",
+  nextProtocol: "ssh" | "telnet" | "rdp" | "vnc",
   hasGroupTelnetPortDefault: boolean,
   hasGroupSshPortDefault: boolean,
+  hasGroupRdpPortDefault = false,
+  hasGroupVncPortDefault = false,
 ): number | undefined => {
+  const isKnownDefaultPort =
+    currentPort === undefined ||
+    currentPort === 22 ||
+    currentPort === 23 ||
+    currentPort === 3389 ||
+    currentPort === 5900;
+
+  if (nextProtocol === "rdp") {
+    if (hasGroupRdpPortDefault && isKnownDefaultPort) return undefined;
+    return isKnownDefaultPort ? 3389 : currentPort;
+  }
+  if (nextProtocol === "vnc") {
+    if (hasGroupVncPortDefault && isKnownDefaultPort) return undefined;
+    return isKnownDefaultPort ? 5900 : currentPort;
+  }
   if (nextProtocol === "telnet") {
     // Don't override if group provides a Telnet default
     if (hasGroupTelnetPortDefault || hasGroupSshPortDefault) return currentPort;
-    if (currentPort === 22 || currentPort === undefined) return 23;
+    if (isKnownDefaultPort) return 23;
     return currentPort;
   }
   if (nextProtocol === "ssh") {
     if (hasGroupSshPortDefault) return currentPort;
-    if (currentPort === 23 || currentPort === undefined) return 22;
+    if (isKnownDefaultPort) return 22;
     return currentPort;
   }
   return currentPort;
@@ -43,7 +60,19 @@ export const resolvePrimaryProtocolSavePort = (
   currentPort: number | undefined,
   hasGroupSshPortDefault: boolean,
   hasGroupTelnetPortDefault: boolean,
+  hasGroupRdpPortDefault = false,
+  hasGroupVncPortDefault = false,
 ): number | undefined => {
+  if (protocol === "rdp") {
+    if (currentPort !== undefined) return currentPort;
+    if (hasGroupRdpPortDefault) return undefined;
+    return 3389;
+  }
+  if (protocol === "vnc") {
+    if (currentPort !== undefined) return currentPort;
+    if (hasGroupVncPortDefault) return undefined;
+    return 5900;
+  }
   if (protocol === "telnet") {
     if (currentPort !== undefined) return currentPort;
     if (hasGroupTelnetPortDefault || hasGroupSshPortDefault) return undefined;
@@ -225,7 +254,7 @@ export const nextFormAfterClearHostChain = (
     groupDefaults
     && applyGroupDefaults({ ...prev, hostChain: undefined }, groupDefaults).hostChain?.hostIds?.length,
   );
-  if (prev.hostChain === undefined || groupWouldRestore) {
+  if (prev.hostChain === undefined || (groupWouldRestore && prev.hostChain.hostIds?.length)) {
     return { ...prev, hostChain: { hostIds: [] } };
   }
   const { hostChain: _hostChain, ...rest } = prev;

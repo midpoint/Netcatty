@@ -2291,6 +2291,38 @@ test("legacy and invalid packed download settings preserve the local preference"
   }
 });
 
+test("tree folder double-click preference round-trips in sync payloads and preserves local value on missing or invalid input", async () => {
+  const key = storageKeys.STORAGE_KEY_SFTP_TREE_DOUBLE_CLICK_BEHAVIOR;
+  assert.ok((SYNCABLE_SETTING_STORAGE_KEYS as readonly string[]).includes(key));
+
+  for (const behavior of ["navigate", "expand"] as const) {
+    localStorage.clear();
+    localStorage.setItem(key, behavior);
+    const payload = buildSyncPayload(vault());
+    assert.equal(payload.settings?.sftpTreeDoubleClickBehavior, behavior);
+
+    localStorage.clear();
+    await applySyncPayload(payload, { importVaultData: () => {} });
+    assert.equal(localStorage.getItem(key), behavior);
+  }
+
+  localStorage.clear();
+  const emptyPayload = buildSyncPayload(vault());
+  assert.equal(emptyPayload.settings?.sftpTreeDoubleClickBehavior, undefined);
+
+  localStorage.setItem(key, "expand");
+  await applySyncPayload(emptyPayload, { importVaultData: () => {} });
+  assert.equal(localStorage.getItem(key), "expand");
+
+  for (const invalid of ["open", "transfer", 1, null]) {
+    await applySyncPayload({
+      ...emptyPayload,
+      settings: { sftpTreeDoubleClickBehavior: invalid },
+    } as unknown as SyncPayload, { importVaultData: () => {} });
+    assert.equal(localStorage.getItem(key), "expand");
+  }
+});
+
 test("old bottom tab preference is ignored by settings export and import", async () => {
   localStorage.clear();
   const legacyKey = "netcatty_tab_bar_position_v1";
@@ -2390,13 +2422,17 @@ test('sync prepares header encryption once before importing and leaves input unc
   assert.deepEqual(JSON.parse(localStorage.getItem(storageKeys.STORAGE_KEY_AI_PROVIDERS)!)[0].customHeaders, { 'X-Tenant': sealed });
 });
 
-test("SFTP default download folder stays device-local and is never synced", async () => {
-  const key = storageKeys.STORAGE_KEY_SFTP_DEFAULT_DOWNLOAD_DIR;
-  assert.equal((SYNCABLE_SETTING_STORAGE_KEYS as readonly string[]).includes(key), false);
-  localStorage.clear();
-  localStorage.setItem(key, "/Users/me/server-files");
-  const payload = buildSyncPayload(vault());
-  assert.equal(JSON.stringify(payload).includes("/Users/me/server-files"), false);
-  await applySyncPayload(payload, { importVaultData: () => {} });
-  assert.equal(localStorage.getItem(key), "/Users/me/server-files");
-});
+for (const key of [
+  storageKeys.STORAGE_KEY_SFTP_DEFAULT_DOWNLOAD_DIR,
+  storageKeys.STORAGE_KEY_SFTP_LAST_DOWNLOAD_DIR,
+]) {
+  test(`SFTP download folder ${key} stays device-local and is never synced`, async () => {
+    assert.equal((SYNCABLE_SETTING_STORAGE_KEYS as readonly string[]).includes(key), false);
+    localStorage.clear();
+    localStorage.setItem(key, "/Users/me/server-files");
+    const payload = buildSyncPayload(vault());
+    assert.equal(JSON.stringify(payload).includes("/Users/me/server-files"), false);
+    await applySyncPayload(payload, { importVaultData: () => {} });
+    assert.equal(localStorage.getItem(key), "/Users/me/server-files");
+  });
+}

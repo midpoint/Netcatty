@@ -66,6 +66,8 @@ export const STORAGE_KEY_VAULT_HOSTS_SORT_MODE = 'netcatty_vault_hosts_sort_mode
 export const STORAGE_KEY_VAULT_HOSTS_TREE_EXPANDED = 'netcatty_vault_hosts_tree_expanded_v1';
 export const STORAGE_KEY_VAULT_SIDEBAR_COLLAPSED = 'netcatty_vault_sidebar_collapsed_v1';
 export const STORAGE_KEY_VAULT_SIDEBAR_WIDTH = 'netcatty_vault_sidebar_width_v1';
+/** Vault left sidebar navigation item order and visibility (built-in + plugin pages). */
+export const STORAGE_KEY_VAULT_NAV_CONFIG = 'netcatty_vault_nav_config_v1';
 export const STORAGE_KEY_VAULT_KEYS_VIEW_MODE = 'netcatty_vault_keys_view_mode_v1';
 export const STORAGE_KEY_VAULT_PROXY_PROFILES_VIEW_MODE = 'netcatty_vault_proxy_profiles_view_mode_v1';
 export const STORAGE_KEY_VAULT_SNIPPETS_VIEW_MODE = 'netcatty_vault_snippets_view_mode_v1';
@@ -145,10 +147,13 @@ export const STORAGE_KEY_SFTP_USE_PACKED_DOWNLOAD = 'netcatty_sftp_use_packed_do
  * Empty / missing means "system Downloads folder".
  */
 export const STORAGE_KEY_SFTP_DEFAULT_DOWNLOAD_DIR = 'netcatty_sftp_default_download_dir_v1';
+/** Last confirmed SFTP download folder; device-local and never cloud-synced. */
+export const STORAGE_KEY_SFTP_LAST_DOWNLOAD_DIR = 'netcatty_sftp_last_download_dir_v1';
 export const STORAGE_KEY_SFTP_TRANSFER_CENTER = 'netcatty_sftp_transfer_center_v1';
 export const STORAGE_KEY_SFTP_AUTO_OPEN_SIDEBAR = 'netcatty_sftp_auto_open_sidebar_v1';
 export const STORAGE_KEY_SFTP_FOLLOW_TERMINAL_CWD = 'netcatty_sftp_follow_terminal_cwd_v1';
 export const STORAGE_KEY_SFTP_DEFAULT_VIEW_MODE = 'netcatty_sftp_default_view_mode_v1';
+export const STORAGE_KEY_SFTP_TREE_DOUBLE_CLICK_BEHAVIOR = 'netcatty_sftp_tree_double_click_behavior_v1';
 /** Compact vs comfortable SFTP file-list row density. */
 export const STORAGE_KEY_SFTP_LIST_DENSITY = 'netcatty_sftp_list_density_v1';
 export const STORAGE_KEY_SFTP_HOST_VIEW_MODES = 'netcatty_sftp_host_view_modes_v1';
@@ -240,6 +245,10 @@ export const STORAGE_KEY_AI_QUICK_MESSAGES = 'netcatty_ai_quick_messages_v1';
 /** Confirm-mode permission grant memory (capability + session/command patterns). */
 export const STORAGE_KEY_AI_PERMISSION_GRANTS = 'netcatty_ai_permission_grants_v1';
 export const STORAGE_KEY_AI_SHOW_TERMINAL_SELECTION_ACTION = 'netcatty_ai_show_terminal_selection_action_v1';
+/** Generate AI session titles with a one-shot LLM call (local-only setting). */
+export const STORAGE_KEY_AI_AUTO_LLM_TITLE = 'netcatty_ai_auto_llm_title_v1';
+/** Optional provider+model dedicated to one-shot title generation (local-only). */
+export const STORAGE_KEY_AI_TITLE_MODEL = 'netcatty_ai_title_model_v1';
 /** External MCP: whether the user last enabled the public catalog MCP endpoint. */
 export const STORAGE_KEY_AI_EXTERNAL_MCP_ENABLED = 'netcatty_ai_external_mcp_enabled_v1';
 /** External MCP lifecycle mode: temporary (idle timeout) or persistent (restore on launch). */
@@ -304,6 +313,9 @@ export const STORAGE_KEY_SHOW_ONLY_UNGROUPED_HOSTS_IN_ROOT = 'netcatty_show_only
 export const STORAGE_KEY_SHOW_SFTP_TAB = 'netcatty_show_sftp_tab_v1';
 export const STORAGE_KEY_SHOW_HOST_TREE_SIDEBAR = 'netcatty_show_host_tree_sidebar_v1';
 
+// Window chrome: remove the draggable space above the top tabs
+export const STORAGE_KEY_REMOVE_TOP_TABS_DRAG_AREA = 'netcatty_remove_top_tabs_drag_area_v1';
+
 // Shortcuts: Cmd/Ctrl+[1...9] and Ctrl+Tab skip pinned Vault/SFTP tabs
 export const STORAGE_KEY_SHELL_ONLY_TAB_NUMBER_SHORTCUTS = 'netcatty_shell_only_tab_number_shortcuts_v1';
 
@@ -363,3 +375,23 @@ export const STORAGE_KEY_MONITOR_HIDDEN_COLUMNS = "netcatty_monitor_hidden_colum
 
 // Preferred application for saved terminal logs (independent of SFTP associations).
 export const STORAGE_KEY_SESSION_LOG_APPLICATION = "netcatty.sessionLogApplication";
+
+// Remote Desktop (VNC / RDP) TOFU pinned TLS certificates (SHA-256 fingerprints).
+export const STORAGE_KEY_KNOWN_REMOTE_DESKTOP_CERTS = 'netcatty_known_remote_desktop_certs_v1';
+export const KNOWN_REMOTE_DESKTOP_CERTS = STORAGE_KEY_KNOWN_REMOTE_DESKTOP_CERTS;
+
+// Remote Desktop Session Recordings (device-local settings)
+export const STORAGE_KEY_REMOTE_DESKTOP_AUTO_RECORD = 'netcatty_remote_desktop_auto_record_v1';
+export const STORAGE_KEY_REMOTE_DESKTOP_RECORDING_FPS = 'netcatty_remote_desktop_recording_fps_v1';
+export const STORAGE_KEY_REMOTE_DESKTOP_RECORDING_INCLUDE_AUDIO = 'netcatty_remote_desktop_recording_include_audio_v1';
+export const STORAGE_KEY_REMOTE_DESKTOP_RECORDING_MAX_MB = 'netcatty_remote_desktop_recording_max_mb_v1';
+export const STORAGE_KEY_REMOTE_DESKTOP_RECORDING_RETENTION_DAYS = 'netcatty_remote_desktop_recording_retention_days_v1';
+
+// Remote Desktop AI Computer Use audit log (device-local)
+export const STORAGE_KEY_REMOTE_DESKTOP_AI_AUDIT = 'netcatty_remote_desktop_ai_audit_v1';
+
+// Remote Desktop RDPDR local shared folders per host (device-local, never synced to cloud/iOS)
+export const STORAGE_KEY_REMOTE_DESKTOP_SHARED_FOLDERS = 'netcatty_remote_desktop_shared_folders_v1';
+
+// External Editor remote SSH integration settings (device-local: executable paths & host trust)
+export const STORAGE_KEY_EXTERNAL_EDITOR = 'netcatty_external_editor_v1';

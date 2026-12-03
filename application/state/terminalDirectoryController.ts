@@ -1,5 +1,5 @@
-import { DirectoryPickerError, directoryChangeCommand, isDirectoryPath, COMPLETE_DIRECTORY_CAPABILITIES, type DirectoryCapabilities } from '../../domain/directoryPicker';
-import { sameDirectoryPath, type DirectoryTarget } from '../../domain/directoryPath';
+import { DirectoryPickerError, directoryChangeCommand, COMPLETE_DIRECTORY_CAPABILITIES, type DirectoryCapabilities } from '../../domain/directoryPicker';
+import { isAbsoluteDirectoryPath, sameDirectoryPath, type DirectoryTarget } from '../../domain/directoryPath';
 import type { TerminalDirectoryIO } from '../../infrastructure/services/terminalDirectory';
 import { terminalCwdStore } from './terminalCwdStore';
 
@@ -16,19 +16,33 @@ export function createTerminalDirectoryController(options: {
   target?: DirectoryTarget;
   capabilities?: DirectoryCapabilities;
   buildChangeCommand?: (path: string) => string | null;
+  trustOsc7?: boolean;
+  localPosixSessionId?: string;
 }) {
   const target = Object.freeze({ ...options.target ?? { authority: `session:${options.sessionId}`, pathFlavor: 'posix' as const } });
   const capabilities = Object.freeze({ ...options.capabilities ?? COMPLETE_DIRECTORY_CAPABILITIES });
-  const valid = (path: string | null | undefined): path is string => isDirectoryPath(path, target.pathFlavor);
+  const trustsOsc7 = target.pathFlavor === 'posix' && options.trustOsc7 !== false;
+  const valid = (path: string | null | undefined): path is string => isAbsoluteDirectoryPath(path, target.pathFlavor);
   const same = (a: string, b: string) => sameDirectoryPath(a, b, target.pathFlavor);
   let disposed = false;
   let changing = false;
-  let confirmed = false;
+  let verifiedCwd: string | null = null;
+  const cwdListeners = new Set<() => void>();
+  const notifyCwd = () => cwdListeners.forEach(listener => listener());
   let refreshing: Promise<string> | null = null;
   let refreshAgain = false;
   let cwdError: DirectoryPickerError | null = null;
   const lifetime = new AbortController();
   const current = () => !disposed && options.isCurrent();
+  function getConfirmedCwd(): string | null {
+    if (!current() || !capabilities.readCwd) return null;
+    const cwd = terminalCwdStore.getCwd(options.sessionId);
+    const source = terminalCwdStore.getSource(options.sessionId);
+    if (source === 'stale') return null;
+    if (trustsOsc7 && source === 'osc7' && valid(cwd)) return cwd;
+    if (options.trustOsc7 === false && target.pathFlavor === 'posix') return verifiedCwd;
+    return verifiedCwd !== null && cwd === verifiedCwd ? verifiedCwd : null;
+  }
   function check(signal?: AbortSignal) {
     if (!current() || signal?.aborted) throw new DirectoryPickerError('unavailable');
   }
@@ -57,7 +71,7 @@ export function createTerminalDirectoryController(options: {
     if (!capabilities.readCwd) throw new DirectoryPickerError('unavailable');
     const activeShellCwd = () => {
       const cwd = terminalCwdStore.getCwd(options.sessionId);
-      return target.pathFlavor === 'posix' && valid(cwd) && terminalCwdStore.getSource(options.sessionId) === 'osc7'
+      return trustsOsc7 && valid(cwd) && terminalCwdStore.getSource(options.sessionId) === 'osc7'
         && (submittedRevision === undefined || terminalCwdStore.getSessionRevision(options.sessionId) !== submittedRevision)
         ? cwd : null;
     };
@@ -66,7 +80,7 @@ export function createTerminalDirectoryController(options: {
     // events and picker remounts. Only a cd submission may probe past its own
     // pre-write report while waiting for fresh confirmation.
     const reported = activeShellCwd();
-    if (reported) { confirmed = true; cwdError = null; return reported; }
+    if (reported) { cwdError = null; return reported; }
     if (refreshing) {
       // Output may settle while a pre-cd query is still in flight. Keep one
       // follow-up query so that its older result cannot be the last update.
@@ -79,20 +93,24 @@ export function createTerminalDirectoryController(options: {
         cwd = await bounded(options.io.cwd());
         if (!valid(cwd)) throw new DirectoryPickerError('unknown');
       } catch (error) {
-        if (current() && target.pathFlavor === 'win32') {
-          confirmed = false;
+        if (current() && !trustsOsc7) {
+          verifiedCwd = null;
           cwdError = error instanceof DirectoryPickerError ? error : new DirectoryPickerError('unknown');
           options.publish('');
+          notifyCwd();
         }
         throw error;
       }
       check();
       const reported = activeShellCwd();
       const live = terminalCwdStore.getCwd(options.sessionId);
-      confirmed = true;
+      const verifiedCwdChanged = verifiedCwd !== cwd;
+      verifiedCwd = cwd;
       cwdError = null;
       if (reported) return reported;
-      if (live !== cwd || terminalCwdStore.getSource(options.sessionId) === 'stale') options.publish(cwd);
+      if (live !== cwd || terminalCwdStore.getSource(options.sessionId) === 'stale'
+        || verifiedCwdChanged) options.publish(cwd);
+      if (verifiedCwdChanged) notifyCwd();
       return cwd;
     })();
     refreshing = pending;
@@ -119,7 +137,7 @@ export function createTerminalDirectoryController(options: {
       check(signal);
       if (!valid(canonical)) throw new DirectoryPickerError('unsupportedPath');
       ready(); // The shell can become busy while resolving a remote symlink.
-      if (expectedCwd && terminalCwdStore.getCwd(options.sessionId) !== expectedCwd) throw new DirectoryPickerError('unavailable');
+      if (expectedCwd && getConfirmedCwd() !== expectedCwd) throw new DirectoryPickerError('unavailable');
       if (expectedRevision !== undefined && terminalCwdStore.getSessionRevision(options.sessionId) !== expectedRevision) throw new DirectoryPickerError('unavailable');
       const submittedRevision = terminalCwdStore.getSessionRevision(options.sessionId);
       options.io.write(command + '\r');
@@ -127,7 +145,7 @@ export function createTerminalDirectoryController(options: {
       const deadline = Date.now() + (options.confirmationMs ?? 8000);
       const hasFreshOsc7 = () => {
         const cwd = terminalCwdStore.getCwd(options.sessionId);
-        return target.pathFlavor === 'posix' && valid(cwd) && terminalCwdStore.getSessionRevision(options.sessionId) !== submittedRevision
+        return trustsOsc7 && valid(cwd) && terminalCwdStore.getSessionRevision(options.sessionId) !== submittedRevision
           && terminalCwdStore.getSource(options.sessionId) === 'osc7'
           && (same(cwd, path) || same(cwd, canonical));
       };
@@ -165,15 +183,23 @@ export function createTerminalDirectoryController(options: {
       };
       await Promise.race([confirmFromProbe(), confirmFromOsc7()]);
       check(signal);
-      confirmed = true;
     } finally { confirmationFinished = true; changing = false; }
   }
   return {
     target,
+    localPosixSessionId: options.localPosixSessionId,
     capabilities,
+    getConfirmedCwd,
+    subscribeCwd(listener: () => void) {
+      const unsubscribe = terminalCwdStore.subscribe(listener);
+      cwdListeners.add(listener);
+      return () => {
+        unsubscribe();
+        cwdListeners.delete(listener);
+      };
+    },
     getCwdError: () => cwdError?.code ?? null,
     refresh: () => refresh(),
-    hasConfirmedCwd: () => confirmed,
     async home() {
       check();
       const result = await bounded(options.io.home?.() ?? Promise.resolve(null));

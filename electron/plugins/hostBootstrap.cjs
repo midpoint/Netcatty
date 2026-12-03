@@ -1,7 +1,9 @@
 "use strict";
 
 function startPluginHost(options) {
-  // TODO(revert): temporarily enabled by default for database plugin development
+  // Normal builds run the browser-only plugin platform (advanced Node/utility
+  // packages remain gated behind NETCATTY_PLUGIN_DEV=1 in hostService.cjs).
+  // Allow an explicit NETCATTY_PLUGIN_DEV=0 kill switch to leave plugin data untouched.
   if (options.env?.NETCATTY_PLUGIN_DEV === "0") return null;
 
   const reportFailure = (message, error) => {

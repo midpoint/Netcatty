@@ -2,9 +2,11 @@ const {
   clearTerminalDataSession,
   hasPluginPipelineIngressMarker,
 } = require("./terminalDataBacklog.cjs");
-const { randomUUID } = require("node:crypto");
-const fs = require("node:fs");
-const { stageRendererFileToTemp } = require("./stageUploadFile.cjs");
+const {
+  stageRendererFileToTemp,
+  stageRendererFileViaIpc,
+} = require("./stageUploadFile.cjs");
+const randomUUID = () => globalThis.crypto.randomUUID();
 
 function createPreloadApi(ctx) {
   const sessionLogFinalizers = new Set();
@@ -25,6 +27,7 @@ function createPreloadApi(ctx) {
   const closedTerminalDataSessions = ctx.closedTerminalDataSessions || null;
   const globalSftpTransferListeners = ctx.globalSftpTransferListeners || new Set();
   const pluginContributionsChangedListeners = ctx.pluginContributionsChangedListeners || new Set();
+  const pluginViewBadgesChangedListeners = ctx.pluginViewBadgesChangedListeners || new Set();
   const uploadStageControllers = new Map();
   const hostBrowserPanelListeners = new Set();
   const pendingHostBrowserPanels = [];
@@ -35,6 +38,16 @@ function createPreloadApi(ctx) {
       return;
     }
     for (const listener of hostBrowserPanelListeners) listener(request);
+  });
+  let coldStartIntentsSettled = false;
+  const coldStartIntentsSettledListeners = new Set();
+  // Main App mounts lazily; latch the cold-start settled signal so late
+  // subscribers still receive it once without racing live delivery.
+  ctx.ipcRenderer?.on?.("netcatty:startup:coldStartIntentsSettled", () => {
+    coldStartIntentsSettled = true;
+    for (const listener of [...coldStartIntentsSettledListeners]) {
+      listener();
+    }
   });
   // Lightweight test contexts may omit this map; default so closeSession never throws.
   if (!ctx.moshSessionReadyListeners) {
@@ -127,6 +140,7 @@ function createPreloadApi(ctx) {
   },
   getPluginCatalogReadme: (id, selectionToken, sourceId) => ipcRenderer.invoke("netcatty:plugins:catalog-readme", { id, selectionToken, sourceId }),
   getPluginCatalogReadmeImages: (id, selectionToken, sourceId) => ipcRenderer.invoke("netcatty:plugins:catalog-readme-images", { id, selectionToken, sourceId }),
+  getPluginCatalogBrandIcon: (id, selectionToken, sourceId) => ipcRenderer.invoke("netcatty:plugins:catalog-brand-icon", { id, selectionToken, sourceId }),
   installCatalogPlugin: (id, selectionToken, sourceId, acceptedSourceId) => ipcRenderer.invoke("netcatty:plugins:catalog-install", { id, selectionToken, sourceId, acceptedSourceId }),
   setPluginAIHostReady: (ready) => ipcRenderer.invoke("netcatty:plugins:ai-host-ready", ready),
   setPluginAgentHostReady: (ready) => ipcRenderer.invoke("netcatty:plugins:agent-host-ready", ready),
@@ -149,6 +163,13 @@ function createPreloadApi(ctx) {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("netcatty:plugins:host-interaction", listener);
     return () => ipcRenderer.removeListener("netcatty:plugins:host-interaction", listener);
+  },
+  setPluginVaultDataReady: (ready) => ipcRenderer.invoke("netcatty:plugins:vault-data-ready", { ready }),
+  respondPluginVaultData: (response) => ipcRenderer.invoke("netcatty:plugins:vault-data-response", response),
+  onPluginVaultDataRequest: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("netcatty:plugins:vault-data-request", listener);
+    return () => ipcRenderer.removeListener("netcatty:plugins:vault-data-request", listener);
   },
   listPlugins: () => ipcRenderer.invoke("netcatty:plugins:list"),
   setPluginPermissionMode: (pluginId, permission, mode, policyRevision) => ipcRenderer.invoke("netcatty:plugins:set-permission-mode", { pluginId, permission, mode, policyRevision }),
@@ -342,6 +363,7 @@ function createPreloadApi(ctx) {
   },
   getPluginViewResource: (payload) => ipcRenderer.invoke("netcatty:plugins:host-ui-resource", payload),
   openHostDrawnPluginView: (payload) => ipcRenderer.invoke("netcatty:plugins:host-ui-open", payload),
+  prewarmHostDrawnPluginView: (viewId) => ipcRenderer.invoke("netcatty:plugins:host-ui-prewarm", { viewId }),
   closeHostDrawnPluginView: (instanceId) => ipcRenderer.invoke("netcatty:plugins:host-ui-close", { instanceId }),
   sendHostDrawnPluginViewEvent: (instanceId, event) => ipcRenderer.invoke("netcatty:plugins:host-ui-event", { instanceId, event }),
   onHostDrawnPluginViewUpdate: (callback) => {
@@ -353,6 +375,23 @@ function createPreloadApi(ctx) {
     pluginContributionsChangedListeners.add(callback);
     return () => pluginContributionsChangedListeners.delete(callback);
   },
+  listPluginViewBadges: () => ipcRenderer.invoke("netcatty:plugins:view-badges"),
+  onPluginViewBadgesChanged: (callback) => {
+    pluginViewBadgesChangedListeners.add(callback);
+    return () => pluginViewBadgesChangedListeners.delete(callback);
+  },
+  getPluginAiSidebarState: () => ipcRenderer.invoke("netcatty:plugins:ai-sidebar-state"),
+  onPluginAiSidebarStateChanged: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("netcatty:plugins:ai-sidebar-state-changed", listener);
+    return () => ipcRenderer.removeListener("netcatty:plugins:ai-sidebar-state-changed", listener);
+  },
+  onPluginAiSidebarCommand: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("netcatty:plugins:ai-sidebar-command", listener);
+    return () => ipcRenderer.removeListener("netcatty:plugins:ai-sidebar-command", listener);
+  },
+  invokePluginAiTool: (payload) => ipcRenderer.invoke("netcatty:plugins:ai-sidebar-invoke-tool", payload),
   onPluginViewClosed: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("netcatty:plugins:view-closed", listener);
@@ -490,6 +529,10 @@ function createPreloadApi(ctx) {
       timeoutMs: options?.timeoutMs,
     });
   },
+  readLocalSessionDirectory: (sessionId, operation, path) =>
+    ipcRenderer.invoke('netcatty:local:sessionDirectory', { sessionId, operation, path }),
+  readLocalSessionGitHead: (sessionId, cwd) =>
+    ipcRenderer.invoke("netcatty:local:gitHead", { sessionId, cwd }),
   getSessionRemoteInfo: async (sessionId) => {
     return ipcRenderer.invoke("netcatty:ssh:remoteInfo", { sessionId });
   },
@@ -1553,9 +1596,28 @@ function createPreloadApi(ctx) {
     return () => ipcRenderer.removeListener("netcatty:openTerminalPath", handler);
   },
   onColdStartIntentsSettled: (callback) => {
-    const handler = () => callback();
-    ipcRenderer.on("netcatty:startup:coldStartIntentsSettled", handler);
-    return () => ipcRenderer.removeListener("netcatty:startup:coldStartIntentsSettled", handler);
+    if (typeof callback !== "function") return () => {};
+    let active = true;
+    let delivered = false;
+    const deliver = () => {
+      if (!active || delivered) return;
+      delivered = true;
+      coldStartIntentsSettledListeners.delete(deliver);
+      try {
+        callback();
+      } catch (err) {
+        console.error("Cold-start intents settled callback failed", err);
+      }
+    };
+    if (coldStartIntentsSettled) {
+      queueMicrotask(deliver);
+    } else {
+      coldStartIntentsSettledListeners.add(deliver);
+    }
+    return () => {
+      active = false;
+      coldStartIntentsSettledListeners.delete(deliver);
+    };
   },
   setSshDeepLinkEnabled: (enabled) =>
     ipcRenderer.invoke("netcatty:deepLink:ssh:setEnabled", { enabled }),
@@ -1963,11 +2025,21 @@ function createPreloadApi(ctx) {
     uploadStageControllers.set(transferId, controller);
     let localPath = null;
     try {
-      localPath = await ipcRenderer.invoke("netcatty:tempdir:createUploadPath", {
-        transferId: `${transferId}-${randomUUID()}`,
-        fileName: file?.name || "upload.bin",
-      });
-      return await stageRendererFileToTemp(file, localPath, fs, controller.signal);
+      const stagedTransferId = `${transferId}-${randomUUID()}`;
+      const fileName = file?.name || "upload.bin";
+      if (ctx.fs) {
+        localPath = await ipcRenderer.invoke("netcatty:tempdir:createUploadPath", {
+          transferId: stagedTransferId,
+          fileName,
+        });
+        return await stageRendererFileToTemp(file, localPath, ctx.fs, controller.signal);
+      }
+      return await stageRendererFileViaIpc(
+        file,
+        ipcRenderer,
+        { transferId: stagedTransferId, fileName },
+        controller.signal,
+      );
     } catch (error) {
       if (localPath) {
         await ipcRenderer.invoke("netcatty:deleteTempFile", { filePath: localPath }).catch(() => {});
@@ -2005,6 +2077,9 @@ function createPreloadApi(ctx) {
   },
   readClipboardImage: async () => {
     return ipcRenderer.invoke("netcatty:clipboard:readImage");
+  },
+  readClipboardImagePng: async () => {
+    return ipcRenderer.invoke("netcatty:clipboard:readImagePng");
   },
   hasClipboardImage: async () => {
     return ipcRenderer.invoke("netcatty:clipboard:hasImage");
@@ -2383,6 +2458,136 @@ function createPreloadApi(ctx) {
     const handler = (_event, payload) => cb(payload);
     ipcRenderer.on("netcatty:script:session-input", handler);
     return () => ipcRenderer.removeListener("netcatty:script:session-input", handler);
+  },
+  // Remote Desktop (VNC / RDP)
+  startRemoteDesktopSession: (options) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:start", options),
+  stopRemoteDesktopSession: (sessionId) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:stop", { sessionId }),
+  respondRemoteDesktopCertDecision: (requestId, decision) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:cert-decision", {
+      requestId,
+      ...(typeof decision === "string" ? { decision } : decision),
+    }),
+  setRemoteDesktopKeyboardGrab: (active) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:set-keyboard-grab", { active: Boolean(active) }),
+  saveRemoteDesktopClipboardFile: (options) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:save-clipboard-file", options),
+  openRemoteDesktopSystemClient: (options) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:open-system-client", options),
+  stopRemoteDesktopSystemTunnel: (tunnelId) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:stop-system-tunnel", { tunnelId }),
+  testRemoteDesktopConnection: (options) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:test", options),
+  cancelRemoteDesktopTestConnection: (sessionId) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:test:cancel", { sessionId }),
+  getRemoteDesktopLocalDisplays: () =>
+    ipcRenderer.invoke("netcatty:remote-desktop:get-local-displays"),
+  pickRemoteDesktopRdpdrFolder: () =>
+    ipcRenderer.invoke("netcatty:remote-desktop:rdpdr:pick-folder"),
+  registerRemoteDesktopRdpdrDrives: (sessionId, drives) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:rdpdr:register-drives", { sessionId, drives }),
+  invokeRemoteDesktopRdpdrOp: (sessionId, request) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:rdpdr:op", { sessionId, request }),
+  cleanupRemoteDesktopRdpdr: (sessionId) =>
+    ipcRenderer.invoke("netcatty:remote-desktop:rdpdr:cleanup", { sessionId }),
+  onRemoteDesktopCertVerify: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("netcatty:remote-desktop:cert-verify", handler);
+    return () => ipcRenderer.removeListener("netcatty:remote-desktop:cert-verify", handler);
+  },
+  onRemoteDesktopStatus: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("netcatty:remote-desktop:status", handler);
+    return () => ipcRenderer.removeListener("netcatty:remote-desktop:status", handler);
+  },
+  onRemoteDesktopStats: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("netcatty:remote-desktop:stats", handler);
+    return () => ipcRenderer.removeListener("netcatty:remote-desktop:stats", handler);
+  },
+  onRemoteDesktopKeyboardGrabChanged: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("netcatty:remote-desktop:keyboard-grab-changed", handler);
+    return () => ipcRenderer.removeListener("netcatty:remote-desktop:keyboard-grab-changed", handler);
+  },
+  remoteDesktop: {
+    start: (options) => ipcRenderer.invoke("netcatty:remote-desktop:start", options),
+    stop: (sessionId) => ipcRenderer.invoke("netcatty:remote-desktop:stop", { sessionId }),
+    testConnection: (options) => ipcRenderer.invoke("netcatty:remote-desktop:test", options),
+    cancelTestConnection: (sessionId) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:test:cancel", { sessionId }),
+    respondCertDecision: (requestId, decision) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:cert-decision", {
+        requestId,
+        ...(typeof decision === "string" ? { decision } : decision),
+      }),
+    setKeyboardGrab: (active) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:set-keyboard-grab", { active: Boolean(active) }),
+    saveClipboardFile: (options) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:save-clipboard-file", options),
+    openSystemClient: (options) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:open-system-client", options),
+    stopSystemTunnel: (tunnelId) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:stop-system-tunnel", { tunnelId }),
+    getLocalDisplays: () =>
+      ipcRenderer.invoke("netcatty:remote-desktop:get-local-displays"),
+    rdpdrPickFolder: () =>
+      ipcRenderer.invoke("netcatty:remote-desktop:rdpdr:pick-folder"),
+    rdpdrRegisterDrives: (sessionId, drives) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:rdpdr:register-drives", { sessionId, drives }),
+    rdpdrOp: (sessionId, request) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:rdpdr:op", { sessionId, request }),
+    rdpdrCleanup: (sessionId) =>
+      ipcRenderer.invoke("netcatty:remote-desktop:rdpdr:cleanup", { sessionId }),
+    onCertVerify: (cb) => {
+      const handler = (_event, payload) => cb(payload);
+      ipcRenderer.on("netcatty:remote-desktop:cert-verify", handler);
+      return () => ipcRenderer.removeListener("netcatty:remote-desktop:cert-verify", handler);
+    },
+    onStatus: (cb) => {
+      const handler = (_event, payload) => cb(payload);
+      ipcRenderer.on("netcatty:remote-desktop:status", handler);
+      return () => ipcRenderer.removeListener("netcatty:remote-desktop:status", handler);
+    },
+    onStats: (cb) => {
+      const handler = (_event, payload) => cb(payload);
+      ipcRenderer.on("netcatty:remote-desktop:stats", handler);
+      return () => ipcRenderer.removeListener("netcatty:remote-desktop:stats", handler);
+    },
+    onKeyboardGrabChanged: (cb) => {
+      const handler = (_event, payload) => cb(payload);
+      ipcRenderer.on("netcatty:remote-desktop:keyboard-grab-changed", handler);
+      return () => ipcRenderer.removeListener("netcatty:remote-desktop:keyboard-grab-changed", handler);
+    },
+  },
+  remoteDesktopRecordings: {
+    begin: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:begin", options),
+    append: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:append", options),
+    finish: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:finish", options),
+    abort: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:abort", options),
+    getPlaybackUrl: (options) =>
+      ipcRenderer.invoke("netcatty:remote-desktop-recording:get-playback-url", options),
+    saveThumbnail: (options) =>
+      ipcRenderer.invoke("netcatty:remote-desktop-recording:save-thumbnail", options),
+    getThumbnailUrl: (options) =>
+      ipcRenderer.invoke("netcatty:remote-desktop-recording:get-thumbnail-url", options),
+    export: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:export", options),
+    delete: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:delete", options),
+    deleteMany: (options) =>
+      ipcRenderer.invoke("netcatty:remote-desktop-recording:delete-many", options),
+    clearAll: (options) =>
+      ipcRenderer.invoke("netcatty:remote-desktop-recording:clear-all", options ?? {}),
+    getStats: () => ipcRenderer.invoke("netcatty:remote-desktop-recording:stats"),
+    openFolder: () => ipcRenderer.invoke("netcatty:remote-desktop-recording:open-folder"),
+    runGc: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:gc", options),
+  },
+  externalEditor: {
+    detect: () => ipcRenderer.invoke("netcatty:external-editor:detect"),
+    getBridgeConfigStatus: () => ipcRenderer.invoke("netcatty:external-editor:bridge-config-status"),
+    installBridgeConfig: () => ipcRenderer.invoke("netcatty:external-editor:install-bridge-config"),
+    removeBridgeConfig: () => ipcRenderer.invoke("netcatty:external-editor:remove-bridge-config"),
+    openRemote: (payload) => ipcRenderer.invoke("netcatty:external-editor:open-remote", payload),
   },
     };
   }

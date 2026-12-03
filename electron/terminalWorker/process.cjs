@@ -227,6 +227,11 @@ function registerPortForwardingWorkerBridge(ipcMain) {
   portForwardingBridge.registerHandlers(ipcMain);
 }
 
+function registerRemoteDesktopWorkerBridge(ipcMain) {
+  const remoteDesktopBridge = require("../bridges/remoteDesktopBridge.cjs");
+  remoteDesktopBridge.registerHandlers(ipcMain);
+}
+
 function main() {
   const parentPort = process.parentPort;
   if (!parentPort) {
@@ -311,6 +316,14 @@ function main() {
   runtime = createTerminalWorkerRuntime({
     parentPort,
     terminalDataPipeline,
+    beforeOutputDrain(sessionId) {
+      const session = sessions.get(sessionId);
+      if (!session) return;
+      if (session.flowState?.outputPaused || session.flowState?.rendererPaused) return;
+      if ((session.flowState?.bufferedBytes || 0) > 0) {
+        session.flushPendingData?.();
+      }
+    },
     reportSuppressedError(origin, err, reason) {
       reportWorkerError(origin, err, reason);
     },
@@ -328,9 +341,18 @@ function main() {
         transferBridge,
       });
       sshBridge.registerHandlers(ipcMain);
-      terminalBridge.registerHandlers(ipcMain);
+      terminalBridge.registerHandlers(ipcMain, { workerRuntime: true });
       sftpBridge.registerHandlers(ipcMain);
+      const sshChannelBridge = require("../bridges/sshChannelBridge.cjs");
+      const workerUserDataDir = process.env.NETCATTY_USER_DATA_DIR || undefined;
+      sshChannelBridge.init({
+        sessions,
+        sftpClients,
+        ...(workerUserDataDir ? { userDataDir: workerUserDataDir } : {}),
+      });
+      sshChannelBridge.registerHandlers(ipcMain);
       registerPortForwardingWorkerBridge(ipcMain);
+      registerRemoteDesktopWorkerBridge(ipcMain);
       transferBridge.registerHandlers(ipcMain);
       fileWatcherBridge.registerHandlers(ipcMain);
       compressUploadBridge.registerHandlers(ipcMain);
@@ -380,5 +402,6 @@ module.exports = {
   normalizeParentPortMessage,
   registerExternalSessionHandlers,
   registerPortForwardingWorkerBridge,
+  registerRemoteDesktopWorkerBridge,
   main,
 };

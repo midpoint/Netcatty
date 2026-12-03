@@ -2,6 +2,7 @@ import type { SftpFileEntry } from '../../types';
 import type { SftpPane } from '../../application/state/sftp/types';
 import type { SftpTransferSource } from './SftpContext';
 import type { UseSftpPaneSortingResult } from '../../application/state/sftp/useSftpPaneSorting';
+import type { SftpTreeFolderDoubleClickBehavior } from '../../domain/sftpTreeFolderDoubleClick';
 
 export interface SftpPaneTreeViewProps {
   pane: SftpPane;
@@ -22,6 +23,8 @@ export interface SftpPaneTreeViewProps {
   onReceiveFromOtherPane: (files: SftpTransferSource[]) => void;
   onOpenFileWithSystemDefault?: (entry: SftpFileEntry, fullPath?: string) => void;
   onOpenFileWith?: (entry: SftpFileEntry, fullPath?: string) => void;
+  onOpenInExternalEditor?: (entry: SftpFileEntry, fullPath?: string) => void;
+  externalEditorLabel?: string;
   onEditFile?: (entry: SftpFileEntry, fullPath?: string) => void;
   onDownloadFile?: (entry: SftpFileEntry, fullPath?: string) => void;
   onDownloadFiles?: (entries: SftpFileEntry[], fullPaths?: string[]) => void;
@@ -38,4 +41,5 @@ export interface SftpPaneTreeViewProps {
   onCdInTerminal?: (dirPath: string) => void;
   sorting: UseSftpPaneSortingResult;
   reloadRequest: { token: number; paths?: string[]; full?: boolean };
+  folderDoubleClickBehavior?: SftpTreeFolderDoubleClickBehavior;
 }

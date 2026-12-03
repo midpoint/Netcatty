@@ -1,4 +1,11 @@
-import type { HostProtocol, PluginConnectionConfig, SerialConfig, Snippet } from './connection';
+import type {
+  HostProtocol,
+  PluginConnectionConfig,
+  RdpConfig,
+  SerialConfig,
+  Snippet,
+  VncConfig,
+} from './connection';
 import type { CodingCliProviderId } from '../codingCliProviders';
 import {
   normalizeHibernateHiddenTabsDelaySec,
@@ -262,6 +269,8 @@ export interface TerminalSettings {
   autocompleteMaxSuggestions: number; // Maximum suggestions in popup menu
   /** Scope for history-backed autocomplete suggestions (host vs all hosts). */
   autocompleteHistoryScope: AutocompleteHistoryScope;
+  /** Include matching code snippets in terminal autocomplete suggestions. */
+  autocompleteShowSnippets: boolean;
 
   /**
    * Assist for sudo/su password prompts: off, quick Enter-to-paste (hint),
@@ -473,6 +482,7 @@ export const normalizeTerminalSettings = (
     autocompleteHistoryScope: isAutocompleteHistoryScope(settings?.autocompleteHistoryScope)
       ? settings.autocompleteHistoryScope
       : DEFAULT_TERMINAL_SETTINGS.autocompleteHistoryScope,
+    autocompleteShowSnippets: settings?.autocompleteShowSnippets !== false,
     oscNotifications: isOscNotificationMode(settings?.oscNotifications)
       ? settings.oscNotifications
       : DEFAULT_TERMINAL_SETTINGS.oscNotifications,
@@ -656,6 +666,7 @@ const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
   autocompleteMinChars: 1, // Start suggesting after 1 character
   autocompleteMaxSuggestions: 50, // Show up to 50 suggestions (popup scrolls)
   autocompleteHistoryScope: 'host', // Per-host history suggestions by default (#2595)
+  autocompleteShowSnippets: true, // Include matching code snippets in autocomplete by default
   passwordPromptAssist: 'hint', // Historical sudo confirm-to-fill; picker is opt-in (#2156)
 };
 
@@ -720,6 +731,10 @@ export interface TerminalSession {
   charset?: string; // Connection-time charset override (e.g. for quick-connect serial)
   // Serial-specific connection settings
   serialConfig?: SerialConfig;
+  // Remote desktop (VNC / RDP) session configuration & companion marker
+  vncConfig?: VncConfig;
+  rdpConfig?: RdpConfig;
+  remoteDesktopCompanion?: boolean;
   localShell?: string;       // Shell command for local terminals (from discovery)
   localShellArgs?: string[]; // Shell args for local terminals (from discovery)
   localShellName?: string;   // Display name for local shell (e.g., "Zsh", "Ubuntu (WSL)")
@@ -746,6 +761,8 @@ export interface TerminalSession {
   dynamicTitle?: string;
   /** Runtime hostname detected from the current shell prompt (presentation only) */
   promptHostname?: string;
+  /** The prompt hostname came from a target reached through an interactive jump host. */
+  promptHostnameFromJumpServer?: boolean;
   /** Sticky coding CLI provider detected from launch command or window title */
   codingCliProviderId?: CodingCliProviderId;
   /** Runtime marker for sessions reconstructed from startup restore. */

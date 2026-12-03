@@ -2,7 +2,7 @@
 
 let cloudSyncSessionPassword = null;
 const perfTrace = require("../perfTrace.cjs");
-const { readClipboardFiles, readClipboardImage, hasClipboardImage } = require("../bridges/clipboardFiles.cjs");
+const { readClipboardFiles, readClipboardImage, readClipboardImagePngBytes, hasClipboardImage } = require("../bridges/clipboardFiles.cjs");
 const { registerSystemNotificationHandlers } = require("../bridges/systemNotification.cjs");
 const {
   installWindowAttention,
@@ -343,6 +343,23 @@ function createBridgeRegistrar(context) {
           isAppLocked: () => getAppLockController?.()?.getRuntimeState?.()?.locked !== false,
           subscribeAppLock: (listener) => getAppLockController?.()?.subscribe?.(listener),
           getLocale: () => getWindowManager().getCurrentLanguage?.() ?? "en",
+          onRuntimeFailure: ({ kind, pluginId, pluginVersion, runtimeId, runtimeKind, crashCount, quarantined, error }) => {
+            crashLogBridge.captureError("plugin-runtime", error ?? new Error(`Plugin runtime failure (${kind})`), {
+              kind,
+              pluginId,
+              pluginVersion,
+              runtimeId,
+              runtimeKind,
+              crashCount,
+              quarantined,
+            });
+          },
+          onViewDiagnostic: (kind, message, extra) => {
+            crashLogBridge.captureDiagnostic("plugin-view", message, {
+              kind,
+              ...(extra && typeof extra === "object" ? extra : {}),
+            });
+          },
           requestTerminalInterceptorSelection: async ({ direction, providers }) => {
             const messages = terminalInterceptorMessages(getWindowManager().getCurrentLanguage?.() ?? "en");
             const buttons = [
@@ -402,7 +419,7 @@ function createBridgeRegistrar(context) {
         const owner = electronModule.BrowserWindow.fromWebContents(event.sender);
         const result = await electronModule.dialog.showOpenDialog(owner || undefined, {
           title: "Select file to import",
-          properties: ["openFile", "showHiddenFiles"],
+          properties: process.platform === "linux" ? ["openFile"] : ["openFile", "showHiddenFiles"],
           filters: [{ name: "All Files", extensions: ["*"] }],
         });
         return result.canceled ? null : result.filePaths[0] ?? null;
@@ -412,6 +429,8 @@ function createBridgeRegistrar(context) {
       themeService: pluginHostService?.themeService,
       logService: pluginHostService?.logService,
       hostDrawnViewHost: pluginHostService?.hostDrawnViewHost,
+      viewBadgeService: pluginHostService?.viewBadgeService,
+      aiSidebarService: pluginHostService?.aiSidebarService,
       env: process.env,
       isTrustedSender: createTrustedPluginBridgeSender({ devServerUrl: effectiveDevServerUrl }),
       broadcast: (channel, payload) => {
@@ -581,6 +600,7 @@ function createBridgeRegistrar(context) {
           electronModule,
           terminalOutputChannel,
           MessageChannelMain: electronModule.MessageChannelMain,
+          userDataDir,
         })
       : null;
     registerTransportIdleTtlSettingsSync(ipcMain, terminalWorkerManager);
@@ -668,6 +688,69 @@ function createBridgeRegistrar(context) {
     });
     transferBridge.registerHandlers(ipcMain, { terminalWorkerManager });
     portForwardingBridge.registerHandlers(ipcMain, { terminalWorkerManager });
+    const sshChannelBridge = require("../bridges/sshChannelBridge.cjs");
+    sshChannelBridge.init({ sessions, sftpClients, userDataDir });
+    sshChannelBridge.registerHandlers(ipcMain, { terminalWorkerManager });
+    const externalEditorBridge = require("../bridges/externalEditorBridge.cjs");
+    externalEditorBridge.init({
+      userDataDir,
+      sshChannelBridge,
+      terminalWorkerManager,
+    });
+    externalEditorBridge.registerHandlers(ipcMain, {
+      terminalWorkerManager,
+      sshChannelBridge,
+    });
+    require("../plugins/shutdownCoordinator.cjs").registerPluginShutdown(async () => {
+      try {
+        if (terminalWorkerManager) {
+          await terminalWorkerManager.request("netcatty:ssh-bridge:stop", {}, {});
+        } else {
+          await sshChannelBridge.stop();
+        }
+      } catch (error) {
+        console.warn("[SshChannelBridge] Shutdown cleanup failed:", error?.message || error);
+      }
+    });
+    const remoteDesktopBridge = require("../bridges/remoteDesktopBridge.cjs");
+    const remoteDesktopMainOs = remoteDesktopBridge.registerHandlers(ipcMain, {
+      terminalWorkerManager,
+      electronModule,
+      tempDirBridge,
+      portForwardingBridge,
+      registerOsHandlers: true,
+    });
+    const remoteDesktopRecordingsModule = require("../bridges/remoteDesktopRecordingsBridge.cjs");
+    const remoteDesktopRecordingsBridge = remoteDesktopRecordingsModule.init({
+      app,
+      userDataDir,
+      electronModule,
+      shell,
+      BrowserWindow,
+    });
+    remoteDesktopRecordingsBridge.registerHandlers(ipcMain);
+    void remoteDesktopRecordingsBridge.runGc({ purgeAllInactiveParts: true }).catch(() => {});
+    require("../plugins/shutdownCoordinator.cjs").registerPluginShutdown(async () => {
+      try {
+        await remoteDesktopRecordingsBridge.cleanupAll();
+      } catch (error) {
+        console.warn("[Recordings] Shutdown cleanup failed:", error?.message || error);
+      }
+      try {
+        if (terminalWorkerManager) {
+          await terminalWorkerManager.request("netcatty:remote-desktop:stopAll", {}, {});
+        } else {
+          await remoteDesktopBridge.stopAll();
+        }
+      } catch (error) {
+        console.warn("[RemoteDesktop] Shutdown cleanup failed:", error?.message || error);
+      }
+      try {
+        await remoteDesktopMainOs?.cleanupMainOsResources?.();
+      } catch {
+        // ignore
+      }
+    });
     if (electronModule.WebContentsView && electronModule.session?.fromPartition) {
       const { createHostBrowserManager } = require("../hostBrowser/hostBrowserManager.cjs");
       const hostBrowserManager = createHostBrowserManager({
@@ -1141,7 +1224,8 @@ function createBridgeRegistrar(context) {
     // Clipboard helpers for renderer fallback paths (e.g. Monaco paste in Electron)
     ipcMain.handle("netcatty:clipboard:readText", async () => {
       try {
-        return clipboard?.readText?.() || "";
+        const text = await clipboard?.readText?.();
+        return typeof text === "string" ? text : "";
       } catch {
         return "";
       }
@@ -1150,7 +1234,7 @@ function createBridgeRegistrar(context) {
     ipcMain.handle("netcatty:clipboard:writeText", async (_event, text) => {
       try {
         if (typeof clipboard?.writeText !== "function") return false;
-        clipboard.writeText(typeof text === "string" ? text : "");
+        await clipboard.writeText(typeof text === "string" ? text : "");
         return true;
       } catch {
         return false;
@@ -1158,15 +1242,19 @@ function createBridgeRegistrar(context) {
     });
 
     ipcMain.handle("netcatty:clipboard:readFiles", async () => {
-      return readClipboardFiles({ clipboard, fsImpl: fs, pathImpl: path });
+      return await readClipboardFiles({ clipboard, fsImpl: fs, pathImpl: path });
     });
 
     ipcMain.handle("netcatty:clipboard:readImage", async () => {
-      return readClipboardImage({ clipboard, fsImpl: fs, tempDirBridge });
+      return await readClipboardImage({ clipboard, fsImpl: fs, tempDirBridge });
+    });
+
+    ipcMain.handle("netcatty:clipboard:readImagePng", async () => {
+      return await readClipboardImagePngBytes({ clipboard });
     });
 
     ipcMain.handle("netcatty:clipboard:hasImage", async () => {
-      return hasClipboardImage({ clipboard });
+      return await hasClipboardImage({ clipboard });
     });
   
     // Select an application from system file picker
@@ -1249,7 +1337,7 @@ function createBridgeRegistrar(context) {
         title: title || "Select File",
         defaultPath: defaultPath || os.homedir(),
         filters: filters || [{ name: "All Files", extensions: ["*"] }],
-        properties: ["openFile", "showHiddenFiles"],
+        properties: process.platform === "linux" ? ["openFile"] : ["openFile", "showHiddenFiles"],
       });
   
       if (result.canceled || !result.filePaths.length) {

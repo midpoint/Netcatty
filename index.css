@@ -733,6 +733,11 @@ html[data-theme-transition] *::after {
   app-region: none;
 }
 
+/* Removing the Windows titlebar drag space moves tabs and caption controls up to the physical top edge. */
+html.platform-win32 [data-top-tabs-root][data-remove-top-tabs-drag-area="true"] [data-section="top-tabs-toolbar-row"] {
+  height: 1.75rem;
+}
+
 /* Selected top-tab hooks. Fill and text stay on the tab's inline style so the
    unset custom properties fall through to the existing chrome colors. The
    border is a 1px inset outline and stays invisible until
@@ -796,6 +801,16 @@ html[data-theme-transition] *::after {
   border-right: var(--terminal-workspace-sidebar-border, none);
 }
 
+/* Host window corner radius for split-pane focus borders touching the outer
+   window edge. Non-fullscreen macOS windows have native rounded corners;
+   Linux/Windows and fullscreen windows stay square. */
+:root {
+  --window-corner-radius: 0px;
+}
+:root[data-platform="darwin"]:not([data-window-fullscreen="true"]) {
+  --window-corner-radius: 10px;
+}
+
 /* Dim terminal text in unfocused workspace panes (default) */
 .workspace-pane:not(:focus-within) .xterm-screen {
   opacity: 0.82;
@@ -805,21 +820,37 @@ html[data-theme-transition] *::after {
 .workspace-pane[data-menu-open] .xterm-screen {
   opacity: 1;
 }
-/* Border-style focus indicator (opt-in via data attribute) */
+/* Border-style focus indicator (opt-in via data attribute).
+   Driven by deterministic workspace focus state (data-focused) rather than
+   DOM :focus-within so dialogs, settings, and app switches do not drop the
+   indicator. Suppressed for single-pane workspaces and magnified panes (which
+   render their own independent 1px magnification stroke). */
 [data-workspace-focus="border"] .workspace-pane:not(:focus-within) .xterm-screen {
   opacity: 1;
 }
-[data-workspace-focus="border"] .workspace-pane::after {
+[data-workspace-focus="border"] .workspace-pane[data-multi-pane="true"]::after {
   content: "";
   position: absolute;
   inset: 0;
-  border: 2px solid transparent;
+  box-sizing: border-box;
+  border: var(--workspace-focus-border-width, 1px) solid transparent;
+  border-radius: inherit;
   pointer-events: none;
   transition: border-color 120ms ease;
   z-index: 40;
 }
-[data-workspace-focus="border"] .workspace-pane:focus-within::after {
-  border-color: hsl(var(--primary));
+[data-workspace-focus="border"] .workspace-pane[data-multi-pane="true"][data-workspace-corner-bl="true"]:not([data-magnified="true"])::after {
+  border-bottom-left-radius: var(--workspace-corner-bl-radius, 0px);
+}
+[data-workspace-focus="border"] .workspace-pane[data-multi-pane="true"][data-workspace-corner-br="true"]:not([data-magnified="true"])::after {
+  border-bottom-right-radius: var(--workspace-corner-br-radius, 0px);
+}
+[data-workspace-focus="border"] .workspace-pane[data-multi-pane="true"][data-focused="true"]:not([data-magnified="true"])::after {
+  border-color: var(--workspace-focus-border-color, hsl(var(--primary)));
+}
+[data-workspace-focus="border"] .workspace-pane[data-magnified="true"]::after {
+  border-color: transparent;
+  transition: none;
 }
 
 /* ── Streamdown code block overrides ── */
@@ -999,4 +1030,132 @@ html.window-background-blur body {
 
 html.window-background-blur #root {
   opacity: var(--window-content-opacity, 1);
+}
+
+/* ============================================
+   Remote Desktop AI Computer Use Effects
+   ============================================ */
+@property --rd-aurora-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes rd-aurora-spin {
+  from {
+    --rd-aurora-angle: 0deg;
+  }
+  to {
+    --rd-aurora-angle: 360deg;
+  }
+}
+
+@keyframes rd-aurora-breathe {
+  0%, 100% {
+    opacity: 0.74;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes rd-click-ripple-wave {
+  0% {
+    transform: translate(-50%, -50%) scale(0.25);
+    opacity: 0.95;
+  }
+  70% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.6);
+    opacity: 0;
+  }
+}
+
+@keyframes rd-click-core-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 1;
+  }
+  40% {
+    transform: translate(-50%, -50%) scale(1.2);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(0.7);
+    opacity: 0;
+  }
+}
+
+.rd-ai-aurora-border {
+  background: conic-gradient(
+    from var(--rd-aurora-angle),
+    rgba(34, 211, 238, 0.95),
+    rgba(56, 189, 248, 0.95),
+    rgba(99, 102, 241, 0.95),
+    rgba(168, 85, 247, 0.95),
+    rgba(236, 72, 153, 0.9),
+    rgba(56, 189, 248, 0.95),
+    rgba(34, 211, 238, 0.95)
+  );
+  padding: 2px;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation: rd-aurora-spin 3.4s linear infinite;
+}
+
+/* Smooth 4-edge inward exponential fade-out aura (zero hard inner cut edge) */
+.rd-ai-aurora-glow {
+  background: conic-gradient(
+    from var(--rd-aurora-angle),
+    rgba(34, 211, 238, 0.72),
+    rgba(56, 189, 248, 0.62),
+    rgba(99, 102, 241, 0.72),
+    rgba(168, 85, 247, 0.72),
+    rgba(236, 72, 153, 0.64),
+    rgba(56, 189, 248, 0.62),
+    rgba(34, 211, 238, 0.72)
+  );
+  -webkit-mask-image:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.36) 22%, rgba(0, 0, 0, 0.13) 50%, rgba(0, 0, 0, 0.03) 78%, rgba(0, 0, 0, 0) 100%),
+    linear-gradient(to top, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.36) 22%, rgba(0, 0, 0, 0.13) 50%, rgba(0, 0, 0, 0.03) 78%, rgba(0, 0, 0, 0) 100%),
+    linear-gradient(to right, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.36) 22%, rgba(0, 0, 0, 0.13) 50%, rgba(0, 0, 0, 0.03) 78%, rgba(0, 0, 0, 0) 100%),
+    linear-gradient(to left, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.36) 22%, rgba(0, 0, 0, 0.13) 50%, rgba(0, 0, 0, 0.03) 78%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-size: 100% 72px, 100% 72px, 72px 100%, 72px 100%;
+  -webkit-mask-position: top left, bottom left, top left, top right;
+  -webkit-mask-repeat: no-repeat;
+  mask-image:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.36) 22%, rgba(0, 0, 0, 0.13) 50%, rgba(0, 0, 0, 0.03) 78%, rgba(0, 0, 0, 0) 100%),
+    linear-gradient(to top, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.36) 22%, rgba(0, 0, 0, 0.13) 50%, rgba(0, 0, 0, 0.03) 78%, rgba(0, 0, 0, 0) 100%),
+    linear-gradient(to right, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.36) 22%, rgba(0, 0, 0, 0.13) 50%, rgba(0, 0, 0, 0.03) 78%, rgba(0, 0, 0, 0) 100%),
+    linear-gradient(to left, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.36) 22%, rgba(0, 0, 0, 0.13) 50%, rgba(0, 0, 0, 0.03) 78%, rgba(0, 0, 0, 0) 100%);
+  mask-size: 100% 72px, 100% 72px, 72px 100%, 72px 100%;
+  mask-position: top left, bottom left, top left, top right;
+  mask-repeat: no-repeat;
+  mask-composite: add;
+  contain: strict;
+  will-change: opacity;
+  animation:
+    rd-aurora-spin 3.4s linear infinite,
+    rd-aurora-breathe 2.6s ease-in-out infinite;
+}
+
+.rd-ai-ripple-ring {
+  animation: rd-click-ripple-wave 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.rd-ai-ripple-ring-delayed {
+  animation: rd-click-ripple-wave 0.85s cubic-bezier(0.16, 1, 0.3, 1) 0.14s forwards;
+  opacity: 0;
+}
+
+.rd-ai-ripple-core {
+  animation: rd-click-core-pop 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }

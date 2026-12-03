@@ -36,7 +36,7 @@ export interface AIChatSidePanelProps {
   clearDraftForScope: (scopeKey: string) => void;
   addDraftFiles: (scopeKey: string, fallbackAgentId: string, inputFiles: File[]) => Promise<void>;
   removeDraftFile: (scopeKey: string, fallbackAgentId: string, fileId: string) => void;
-  createSession: (scope: AISessionScope, agentId?: string) => AISession;
+  createSession: (scope: AISessionScope, agentId?: string, workspaceNameSnapshot?: string) => AISession;
   /** Non-destructively branch before the last user turn; returns the branch id + restored composer content. */
   undoLastTurnInSession?: (
     sessionId: string,
@@ -44,6 +44,9 @@ export interface AIChatSidePanelProps {
   ) => Promise<{ sessionId: string; restored: { text: string; attachments: import('../infrastructure/ai/types').UploadedFile[]; selectedUserSkillSlugs: string[] } } | null>;
   deleteSession: (sessionId: string, scopeKey?: string) => void;
   updateSessionTitle: (sessionId: string, title: string) => void;
+  autoTitleSession?: (sessionId: string, text: string, signal?: AbortSignal) => void | Promise<void>;
+  /** Explicitly regenerate an existing chat title with the configured LLM. */
+  regenerateSessionTitle?: (sessionId: string) => void | Promise<void>;
   /** Issue #4015 R2: rebind a dangling chat to this panel's scope (panel action, never agent content). */
   rebindSessionScope?: (sessionId: string, scope: { type: 'terminal' | 'workspace'; targetId: string; hostIds?: string[] }) => void;
   /** Manual durability escape hatch: export the store to a JSON file (returns the path, '' when fixed-path). With `sessionIds`, exports only those chats. */
@@ -104,7 +107,7 @@ export interface AIChatSidePanelProps {
   quickMessages?: AIQuickMessage[];
 
   // Context
-  scopeType: 'terminal' | 'workspace';
+  scopeType: 'terminal' | 'workspace' | 'global';
   scopeTargetId?: string;
   scopeHostIds?: string[];
   scopeLabel?: string;
@@ -143,13 +146,21 @@ export interface AIChatSidePanelProps {
     connected: boolean;
   }>;
   resolveExecutorContext?: (scope: {
-    type: 'terminal' | 'workspace';
+    type: 'terminal' | 'workspace' | 'global';
     targetId?: string;
     label?: string;
   }) => ExecutorContext;
 
   // Visibility
   isVisible?: boolean;
+
+  // Plugin contextual sidebar integration (native Catty Agent + plugin tools)
+  pluginContext?: import('../infrastructure/ai/pluginAiSidebarTypes').PluginAISidebarTurnContext | null;
+  pluginSuggestedPrompts?: readonly import('../infrastructure/ai/pluginAiSidebarTypes').PluginAISidebarPrompt[];
+  pendingPluginPrompt?: { id: number; prompt: string; autoSend?: boolean } | null;
+  onPendingPluginPromptConsumed?: (id: number) => void;
+  onClosePanel?: () => void;
+  borderlessChrome?: boolean;
 
   // Vault artifact navigation (from AI chat tool results)
   notes?: VaultNote[];

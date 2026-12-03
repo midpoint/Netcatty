@@ -15,6 +15,7 @@ const GUTTER_WIDTH = 64;
 const DEFAULT_COL_WIDTH = 156;
 const MIN_COL_WIDTH = 68;
 const MAX_COL_WIDTH = 640;
+export const SORT_CLICK_DEBOUNCE_MS = 500;
 
 export interface PluginDataGridProps extends PluginDataGridWidgetProps {
   onWidgetEvent: PluginWidgetEventCallback;
@@ -59,6 +60,8 @@ export function PluginDataGrid({
 }: PluginDataGridProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSortClickAtRef = useRef<number | null>(null);
 
   const [colWidths, setColWidths] = useState<Record<string, number>>({});
   const [activeCell, setActiveCell] = useState<{ rowIndex: number; colIndex: number } | null>(null);
@@ -68,7 +71,16 @@ export function PluginDataGrid({
     colName: string;
     draft: string;
   } | null>(null);
+  const editingCellRef = useRef(editingCell);
+  editingCellRef.current = editingCell;
   const [lastSelectedRow, setLastSelectedRow] = useState<number | null>(null);
+
+  useEffect(() => () => {
+    if (blurTimerRef.current !== null) {
+      clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+  }, []);
 
   const deletedSet = useMemo(() => new Set(deletedRowIndices ?? []), [deletedRowIndices]);
   const selectedSet = useMemo(() => new Set(selectedRowIndices ?? []), [selectedRowIndices]);
@@ -78,6 +90,22 @@ export function PluginDataGrid({
     [columns, hiddenSet],
   );
   const totalRows = rows.length + insertedRows.length;
+
+  useEffect(() => {
+    if (!editingCell) return;
+    const colAtIdx = visibleCols[editingCell.colIndex];
+    const invalidRow =
+      editingCell.rowIndex < 0 || editingCell.rowIndex >= totalRows || deletedSet.has(editingCell.rowIndex);
+    const invalidCol = !colAtIdx || colAtIdx.col.name !== editingCell.colName;
+    if (invalidRow || invalidCol) {
+      if (blurTimerRef.current !== null) {
+        clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
+      editingCellRef.current = null;
+      setEditingCell(null);
+    }
+  }, [editingCell, totalRows, deletedSet, visibleCols]);
 
   const getColWidth = useCallback((col: PluginDataGridColumn): number => {
     const custom = colWidths[col.name];
@@ -109,8 +137,10 @@ export function PluginDataGrid({
     colVirtualizer.measure();
   }, [colWidths, visibleCols, colVirtualizer]);
 
+  const editRowIndex = editingCell?.rowIndex;
+  const editColIndex = editingCell?.colIndex;
   useEffect(() => {
-    if (editingCell) {
+    if (editRowIndex !== undefined && editColIndex !== undefined) {
       const focusInput = () => {
         editInputRef.current?.focus();
         editInputRef.current?.select();
@@ -121,7 +151,7 @@ export function PluginDataGrid({
         focusInput();
       }
     }
-  }, [editingCell?.rowIndex, editingCell?.colIndex]);
+  }, [editRowIndex, editColIndex]);
 
   const getRowAt = useCallback((rowIndex: number): { row: PluginDataGridRow; isInserted: boolean } | null => {
     if (rowIndex < rows.length) return { row: rows[rowIndex], isInserted: false };
@@ -145,6 +175,11 @@ export function PluginDataGrid({
   }, [dirtyCells, getRowAt]);
 
   const commitEdit = useCallback((cell: { rowIndex: number; colIndex: number; colName: string; draft: string }, asNull = false) => {
+    if (blurTimerRef.current !== null) {
+      clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+    editingCellRef.current = null;
     setEditingCell(null);
     onWidgetEvent('cellEdit', {
       rowIndex: cell.rowIndex,
@@ -190,8 +225,18 @@ export function PluginDataGrid({
     onWidgetEvent('rowSelect', { selectedRowIndices: next });
   }, [totalRows, selectedSet.size, onWidgetEvent]);
 
-  const handleSortClick = useCallback((col: PluginDataGridColumn) => {
+  const handleSortClick = useCallback((col: PluginDataGridColumn, event?: React.MouseEvent<HTMLButtonElement>) => {
     if (col.sortable === false) return;
+    if (event && event.detail > 1) return;
+    const now = Date.now();
+    if (
+      lastSortClickAtRef.current !== null &&
+      now >= lastSortClickAtRef.current &&
+      now - lastSortClickAtRef.current < SORT_CLICK_DEBOUNCE_MS
+    ) {
+      return;
+    }
+    lastSortClickAtRef.current = now;
     const nextDirection = sort?.column === col.name && sort.direction === 'asc' ? 'desc' : 'asc';
     onWidgetEvent('sortChange', { column: col.name, direction: nextDirection });
   }, [sort, onWidgetEvent]);
@@ -202,13 +247,13 @@ export function PluginDataGrid({
     const startX = event.clientX;
     const startWidth = getColWidth(col);
     const target = event.currentTarget;
-    try { target.setPointerCapture(event.pointerId); } catch {}
+    try { target.setPointerCapture(event.pointerId); } catch { /* pointer capture unsupported */ }
     const onMove = (moveEvent: PointerEvent) => {
       const nextWidth = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.round(startWidth + (moveEvent.clientX - startX))));
       setColWidths((prev) => (prev[col.name] === nextWidth ? prev : { ...prev, [col.name]: nextWidth }));
     };
     const onUp = () => {
-      try { target.releasePointerCapture(event.pointerId); } catch {}
+      try { target.releasePointerCapture(event.pointerId); } catch { /* pointer already released */ }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -241,7 +286,7 @@ export function PluginDataGrid({
           return value === null || value === undefined ? 'NULL' : formatCellDisplay(value);
         }).join('\t'))
         .join('\n');
-      try { void navigator.clipboard?.writeText?.(text)?.catch?.(() => {}); } catch {}
+      try { void navigator.clipboard?.writeText?.(text)?.catch?.(() => {}); } catch { /* clipboard unavailable */ }
       onWidgetEvent('cellCopy', {
         text,
         rowIndex: activeCell?.rowIndex ?? selectedIndices[0],
@@ -255,7 +300,7 @@ export function PluginDataGrid({
       if (!entry) return false;
       const { value } = getEffectiveValue(activeCell.rowIndex, entry.col, entry.origIndex);
       const text = value === null || value === undefined ? 'NULL' : formatCellDisplay(value);
-      try { void navigator.clipboard?.writeText?.(text)?.catch?.(() => {}); } catch {}
+      try { void navigator.clipboard?.writeText?.(text)?.catch?.(() => {}); } catch { /* clipboard unavailable */ }
       onWidgetEvent('cellCopy', {
         text,
         rowIndex: activeCell.rowIndex,
@@ -419,7 +464,11 @@ export function PluginDataGrid({
                       <button
                         type="button"
                         disabled={!sortable}
-                        onClick={() => handleSortClick(col)}
+                        onClick={(event) => handleSortClick(col, event)}
+                        onDoubleClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                        }}
                         className={`flex min-w-0 flex-1 items-center gap-1.5 text-left ${sortable ? 'cursor-pointer hover:text-primary' : 'cursor-default'}`}
                         title={col.foreignKey
                           ? `${col.name}${col.type ? ` (${col.type})` : ''} -> ${col.foreignKey.schema ? `${col.foreignKey.schema}.` : ''}${col.foreignKey.table}.${col.foreignKey.column}`
@@ -592,6 +641,11 @@ export function PluginDataGrid({
                                         commitEdit(editingCell, false);
                                       } else if (e.key === 'Escape') {
                                         e.preventDefault();
+                                        if (blurTimerRef.current !== null) {
+                                          clearTimeout(blurTimerRef.current);
+                                          blurTimerRef.current = null;
+                                        }
+                                        editingCellRef.current = null;
                                         setEditingCell(null);
                                       } else if (e.key === 'Tab') {
                                         e.preventDefault();
@@ -604,19 +658,13 @@ export function PluginDataGrid({
                                     }}
                                     onBlur={() => {
                                       const snapshot = editingCell;
-                                      setTimeout(() => {
-                                        setEditingCell((curr) => {
-                                          if (curr && curr.rowIndex === snapshot.rowIndex && curr.colIndex === snapshot.colIndex) {
-                                            onWidgetEvent('cellEdit', {
-                                              rowIndex: curr.rowIndex,
-                                              colName: curr.colName,
-                                              value: curr.draft,
-                                              isNull: false,
-                                            });
-                                            return null;
-                                          }
-                                          return curr;
-                                        });
+                                      if (blurTimerRef.current !== null) clearTimeout(blurTimerRef.current);
+                                      blurTimerRef.current = setTimeout(() => {
+                                        blurTimerRef.current = null;
+                                        const curr = editingCellRef.current;
+                                        if (curr && curr.rowIndex === snapshot.rowIndex && curr.colIndex === snapshot.colIndex) {
+                                          commitEdit(curr, false);
+                                        }
                                       }, 0);
                                     }}
                                     className="h-6 min-w-0 flex-1 rounded border border-primary bg-background px-1.5 font-mono text-[12px] text-foreground outline-none"

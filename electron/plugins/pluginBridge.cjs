@@ -8,11 +8,8 @@ const validateManagedPluginId = createDefinitionValidator("PluginId");
 const validatePluginViewResourceRequest = createDefinitionValidator("PluginViewResourceRequest");
 
 const { raceWithAbort } = require("./rpcRouter.cjs");
-const {
-  INLINE_SYNC_OBJECT_SAFE_BYTES,
-  MAX_SYNC_OBJECT_BYTES,
-  STREAM_WINDOW_BYTES,
-} = require("./extensionProviderService.cjs");
+const extensionProviderServiceModule = require("./extensionProviderService.cjs");
+const { STREAM_WINDOW_BYTES } = extensionProviderServiceModule;
 const { assertSecretKey } = require("./secretStore.cjs");
 
 const CHANNELS = Object.freeze({
@@ -29,6 +26,8 @@ const CHANNELS = Object.freeze({
   interactionReady: "netcatty:plugins:interaction-ready",
   hostStreamOpen: "netcatty:plugins:host-stream-open",
   interactionResponse: "netcatty:plugins:interaction-response",
+  vaultDataReady: "netcatty:plugins:vault-data-ready",
+  vaultDataResponse: "netcatty:plugins:vault-data-response",
   list: "netcatty:plugins:list",
   permissions: "netcatty:plugins:permissions",
   setPermissionMode: "netcatty:plugins:set-permission-mode",
@@ -47,6 +46,7 @@ const CHANNELS = Object.freeze({
   catalogChanged: "netcatty:plugins:catalog-changed",
   catalogReadme: "netcatty:plugins:catalog-readme",
   catalogReadmeImages: "netcatty:plugins:catalog-readme-images",
+  catalogBrandIcon: "netcatty:plugins:catalog-brand-icon",
   author: "netcatty:plugins:author",
   catalogInstall: "netcatty:plugins:catalog-install",
   install: "netcatty:plugins:install",
@@ -102,8 +102,15 @@ const CHANNELS = Object.freeze({
   importerParseFile: "netcatty:plugins:importer-parse-file",
   importerProgress: "netcatty:plugins:importer-progress",
   hostDrawnOpen: "netcatty:plugins:host-ui-open",
+  hostDrawnPrewarm: "netcatty:plugins:host-ui-prewarm",
   hostDrawnClose: "netcatty:plugins:host-ui-close",
   hostDrawnEvent: "netcatty:plugins:host-ui-event",
+  viewBadges: "netcatty:plugins:view-badges",
+  viewBadgesChanged: "netcatty:plugins:view-badges-changed",
+  aiSidebarState: "netcatty:plugins:ai-sidebar-state",
+  aiSidebarStateChanged: "netcatty:plugins:ai-sidebar-state-changed",
+  aiSidebarCommand: "netcatty:plugins:ai-sidebar-command",
+  aiSidebarInvokeTool: "netcatty:plugins:ai-sidebar-invoke-tool",
   getScopeCatalog: "netcatty:plugins:get-scope-catalog",
   setScopeCatalog: "netcatty:plugins:set-scope-catalog",
   scopeCatalogChanged: "netcatty:plugins:scope-catalog-changed",
@@ -230,6 +237,24 @@ function createTrustedPluginBridgeSender(options = {}) {
 
 function registerPluginBridge(ipcMain, options) {
   const manager = options.manager;
+  const observeSenderReset = (sender, onReset) => {
+    const run = () => {
+      try { onReset(); } catch { /* ignore */ }
+    };
+    const onNavigate = (details, _url, isInPlace, isMainFrame) => {
+      const main = details?.isMainFrame ?? isMainFrame;
+      const sameDocument = details?.isSameDocument ?? isInPlace;
+      if (main !== false && sameDocument !== true) run();
+    };
+    const onDestroyed = () => {
+      sender.removeListener?.("render-process-gone", run);
+      sender.removeListener?.("did-start-navigation", onNavigate);
+      run();
+    };
+    sender.once?.("destroyed", onDestroyed);
+    sender.on?.("render-process-gone", run);
+    sender.on?.("did-start-navigation", onNavigate);
+  };
   let githubService;
   const githubOwners = new WeakSet();
   const githubFor = (activeManager, event) => {
@@ -237,7 +262,7 @@ function registerPluginBridge(ipcMain, options) {
     githubService ??= new GitHubInstallService({ manager: activeManager });
     if (!githubOwners.has(event.sender)) {
       githubOwners.add(event.sender);
-      event.sender.once?.("destroyed", () => { void githubService.discard(event.sender).catch(() => {}); });
+      observeSenderReset(event.sender, () => { void githubService.discard(event.sender).catch(() => {}); });
     }
     return githubService;
   };
@@ -256,6 +281,8 @@ function registerPluginBridge(ipcMain, options) {
   const getTerminalWorkerManager = options.getTerminalWorkerManager ?? (() => null);
   const selectImporterFile = options.selectImporterFile;
   const hostDrawnViewHost = options.hostDrawnViewHost;
+  const viewBadgeService = options.viewBadgeService;
+  const aiSidebarService = options.aiSidebarService;
   const isTrustedSender = options.isTrustedSender;
   const defaultScopeCatalog = normalizePluginScopeCatalog({ device: [{ id: "device", label: "This device" }] });
   const scopeCatalogs = new Map();
@@ -340,7 +367,7 @@ function registerPluginBridge(ipcMain, options) {
     }
     if (!observedTerminalRequestSenders.has(sender)) {
       observedTerminalRequestSenders.add(sender);
-      sender.once?.("destroyed", () => {
+      observeSenderReset(sender, () => {
         for (const controller of requests.values()) controller.abort();
         requests.clear();
       });
@@ -356,7 +383,7 @@ function registerPluginBridge(ipcMain, options) {
     }
     if (!observedExtensionRequestSenders.has(sender)) {
       observedExtensionRequestSenders.add(sender);
-      sender.once?.("destroyed", () => {
+      observeSenderReset(sender, () => {
         for (const controller of requests.values()) controller.abort();
         requests.clear();
       });
@@ -392,7 +419,7 @@ function registerPluginBridge(ipcMain, options) {
     }
     if (!observedConnectionSenders.has(sender)) {
       observedConnectionSenders.add(sender);
-      sender.once?.("destroyed", () => {
+      observeSenderReset(sender, () => {
         const monitors = connectionMonitorsBySender.get(sender);
         for (const monitor of monitors?.values?.() ?? []) monitor.controller.abort();
         monitors?.clear?.();
@@ -432,7 +459,7 @@ function registerPluginBridge(ipcMain, options) {
     }
     if (!observedAuthenticationSenders.has(sender)) {
       observedAuthenticationSenders.add(sender);
-      sender.once?.("destroyed", () => {
+      observeSenderReset(sender, () => {
         for (const pending of challenges.values()) pending.reject(new Error("Plugin authentication window closed"));
         challenges.clear();
       });
@@ -591,7 +618,7 @@ function registerPluginBridge(ipcMain, options) {
     }
     if (!observedImporterSelectionSenders.has(sender)) {
       observedImporterSelectionSenders.add(sender);
-      sender.once?.("destroyed", () => {
+      observeSenderReset(sender, () => {
         for (const selection of selections.values()) closeImporterSelection(selection);
         selections.clear();
       });
@@ -614,7 +641,7 @@ function registerPluginBridge(ipcMain, options) {
     }
     if (!observedSyncTransferSenders.has(sender)) {
       observedSyncTransferSenders.add(sender);
-      sender.once?.("destroyed", () => {
+      observeSenderReset(sender, () => {
         for (const [transferId, transfer] of [...transfers.entries()]) {
           try {
             transfer.controller?.abort();
@@ -708,6 +735,10 @@ function registerPluginBridge(ipcMain, options) {
     if (!options.catalogService) throw new Error("Plugin catalog unavailable");
     return options.catalogService.readmeImages(payload?.id, payload?.selectionToken, payload?.sourceId);
   });
+  handle(CHANNELS.catalogBrandIcon, async (_manager, payload) => {
+    if (!options.catalogService) throw new Error("Plugin catalog unavailable");
+    return options.catalogService.brandIcon(payload?.id, payload?.selectionToken, payload?.sourceId);
+  });
   handle(CHANNELS.catalogInstall, async (_manager, payload) => {
     if (!options.catalogService) throw new Error("Plugin catalog unavailable");
     return options.catalogService.install(payload?.id, payload?.selectionToken, payload?.sourceId, payload?.acceptedSourceId);
@@ -723,6 +754,16 @@ function registerPluginBridge(ipcMain, options) {
   handle(CHANNELS.interactionResponse, async (_manager, payload, event) => {
     if (!options.interactionService) throw new Error("Host interactions are unavailable");
     return options.interactionService.respond(event.sender, payload);
+  });
+  handlePassive(CHANNELS.vaultDataReady, false, async (_manager, payload, event) => {
+    const bridge = options.vaultDataBridge ?? options.interactionService?.vaultService?.vaultDataBridge;
+    if (!bridge) return false;
+    return bridge.setReady(event.sender, payload?.ready === true);
+  });
+  handle(CHANNELS.vaultDataResponse, async (_manager, payload, event) => {
+    const bridge = options.vaultDataBridge ?? options.interactionService?.vaultService?.vaultDataBridge;
+    if (!bridge) throw new Error("Vault data host is unavailable");
+    return bridge.respond(event.sender, payload);
   });
   handle(CHANNELS.list, async (activeManager) => activeManager.list());
   handle(CHANNELS.sourceBinding, async (activeManager, payload) => activeManager.database.getRetainedPluginSource(assertManagedPluginId(payload)));
@@ -972,6 +1013,9 @@ function registerPluginBridge(ipcMain, options) {
       const result = await extensionProviderService.readSyncObject(payload ?? {}, {
         signal: controller.signal,
       });
+      if (controller.signal.aborted) {
+        throw controller.signal.reason ?? new DOMException("Sync object read cancelled", "AbortError");
+      }
       if (!result?.found || !result.bytes) {
         extensionRequestMap(event.sender).delete(requestId);
         return { found: false, key: payload?.key, data: null };
@@ -980,7 +1024,7 @@ function registerPluginBridge(ipcMain, options) {
         ? result.bytes
         : new Uint8Array(result.bytes);
       const preferStream = payload?.preferStream === true;
-      if (!preferStream && bytes.byteLength <= INLINE_SYNC_OBJECT_SAFE_BYTES) {
+      if (!preferStream && bytes.byteLength <= extensionProviderServiceModule.INLINE_SYNC_OBJECT_SAFE_BYTES) {
         extensionRequestMap(event.sender).delete(requestId);
         return {
           found: true,
@@ -1055,10 +1099,10 @@ function registerPluginBridge(ipcMain, options) {
   ipcMain.handle(CHANNELS.syncWriteObject, async (event, payload) => runExtensionRequest(event, payload, async (signal) => {
     if (!extensionProviderService) throw new Error("Plugin sync Providers are unavailable");
     const data = coerceIpcBytes(payload?.data ?? payload?.bytes, "Sync writeObject data");
-    if (data.byteLength > INLINE_SYNC_OBJECT_SAFE_BYTES) {
+    if (data.byteLength > extensionProviderServiceModule.INLINE_SYNC_OBJECT_SAFE_BYTES) {
       throw new Error("Sync writeObject payload requires the streamed write path");
     }
-    if (data.byteLength > MAX_SYNC_OBJECT_BYTES) {
+    if (data.byteLength > extensionProviderServiceModule.MAX_SYNC_OBJECT_BYTES) {
       throw new Error("Sync writeObject payload exceeds the size limit");
     }
     return extensionProviderService.writeSyncObject({
@@ -1079,7 +1123,7 @@ function registerPluginBridge(ipcMain, options) {
       throw error;
     };
     const byteLength = payload?.byteLength;
-    if (!Number.isSafeInteger(byteLength) || byteLength < 1 || byteLength > MAX_SYNC_OBJECT_BYTES) {
+    if (!Number.isSafeInteger(byteLength) || byteLength < 1 || byteLength > extensionProviderServiceModule.MAX_SYNC_OBJECT_BYTES) {
       failBegin(new TypeError("Sync writeObject byteLength is invalid"));
     }
     const providerId = payload?.providerId;
@@ -1437,6 +1481,7 @@ function registerPluginBridge(ipcMain, options) {
         ),
         onClose: async () => {
           acceptProviderOutput = false;
+          closedDuringStart = true;
           if (sessions.get(sessionId) === sessionOwner) sessions.delete(sessionId);
           if (monitors.get(sessionId)?.sessionOwner === sessionOwner) monitors.delete(sessionId);
           connectionController.abort(new DOMException("Terminal session closed", "AbortError"));
@@ -1510,30 +1555,33 @@ function registerPluginBridge(ipcMain, options) {
         },
       });
       providerOpened = true;
-      if (!closedDuringStart) {
-        sessions.set(opened.sessionId, sessionOwner);
-        monitors.set(opened.sessionId, { sessionOwner, controller: connectionController });
-        if (opened.status === "connected") {
-          // The terminal renderer treats the first delivery as the connection
-          // readiness boundary. Preserve that boundary for silent protocols
-          // whose Provider completes open before producing terminal bytes.
-          await terminalWorkerManager.pushExternalOutput(
-            opened.sessionId,
-            "",
-            pluginConnectionReadyMeta,
-            sessionOwner,
-          );
-        }
-        void monitorPluginConnection({
-          sessionId: opened.sessionId,
-          sessionOwner,
-          sessions,
-          monitors,
-          controller: connectionController,
-          terminalWorkerManager,
-          readyPublished: opened.status === "connected",
-        });
+      if (closedDuringStart || connectionController.signal.aborted) {
+        try { await extensionProviderService.control(opened.sessionId, "close", {}, { sessionOwner }); }
+        catch { extensionProviderService.closeSessionLocal(opened.sessionId, undefined, sessionOwner); }
+        return opened;
       }
+      sessions.set(opened.sessionId, sessionOwner);
+      monitors.set(opened.sessionId, { sessionOwner, controller: connectionController });
+      if (opened.status === "connected") {
+        // The terminal renderer treats the first delivery as the connection
+        // readiness boundary. Preserve that boundary for silent protocols
+        // whose Provider completes open before producing terminal bytes.
+        await terminalWorkerManager.pushExternalOutput(
+          opened.sessionId,
+          "",
+          pluginConnectionReadyMeta,
+          sessionOwner,
+        );
+      }
+      void monitorPluginConnection({
+        sessionId: opened.sessionId,
+        sessionOwner,
+        sessions,
+        monitors,
+        controller: connectionController,
+        terminalWorkerManager,
+        readyPublished: opened.status === "connected",
+      });
       return opened;
     } catch (error) {
       acceptProviderOutput = false;
@@ -1711,6 +1759,10 @@ function registerPluginBridge(ipcMain, options) {
     if (!hostDrawnViewHost) throw new Error("Host-drawn plugin views are unavailable");
     return hostDrawnViewHost.open(payload, event.sender);
   });
+  handlePassive(CHANNELS.hostDrawnPrewarm, false, async (_activeManager, payload, event) => {
+    if (!hostDrawnViewHost) return false;
+    return hostDrawnViewHost.prewarm(payload?.viewId, event.sender);
+  });
   handle(CHANNELS.hostDrawnClose, async (_activeManager, payload, event) => {
     if (!hostDrawnViewHost) throw new Error("Host-drawn plugin views are unavailable");
     await hostDrawnViewHost.close(payload?.instanceId, event.sender); return null;
@@ -1724,6 +1776,12 @@ function registerPluginBridge(ipcMain, options) {
     if (!hostDrawnViewHost) throw new Error("Host-drawn plugin views are unavailable");
     await hostDrawnViewHost.event(payload?.instanceId, payload?.event, event.sender); return null;
   });
+  handlePassive(CHANNELS.viewBadges, () => [], async () => viewBadgeService?.listBadges() ?? []);
+  handlePassive(CHANNELS.aiSidebarState, () => ({ contexts: [], tools: [] }), async () => aiSidebarService?.getState() ?? { contexts: [], tools: [] });
+  handle(CHANNELS.aiSidebarInvokeTool, async (_activeManager, payload) => {
+    if (!aiSidebarService) throw new Error("Plugin AI sidebar service is unavailable");
+    return aiSidebarService.invokeTool(payload);
+  });
   handlePassive(CHANNELS.getScopeCatalog, () => currentScopeCatalog(), async () => currentScopeCatalog());
   handlePassive(CHANNELS.setScopeCatalog, null, async (_activeManager, payload, event) => {
     const key = scopeCatalogSenderKey(event);
@@ -1736,6 +1794,9 @@ function registerPluginBridge(ipcMain, options) {
   });
   options.catalogService?.onDidChange?.((event) => options.broadcast?.(CHANNELS.catalogChanged, event));
   contributionService?.onDidChange?.((event) => options.broadcast?.(CHANNELS.contributionsChanged, event));
+  viewBadgeService?.onDidChange?.((badges) => options.broadcast?.(CHANNELS.viewBadgesChanged, badges));
+  aiSidebarService?.onDidChangeState?.((state) => options.broadcast?.(CHANNELS.aiSidebarStateChanged, state));
+  aiSidebarService?.onDidEmitCommand?.((command) => options.broadcast?.(CHANNELS.aiSidebarCommand, command));
 
 }
 

@@ -263,6 +263,12 @@ export interface AISession {
    * rebound or its target becomes live again.
    */
   scopeDangling?: boolean;
+  /**
+   * Title of the workspace this chat was bound to at bind time. Used only as a
+   * display fallback when the workspace is gone/dangling; the live workspace
+   * title always wins while it exists. Deliberately local-only (never synced).
+   */
+  workspaceNameSnapshot?: string;
   messages: ChatMessage[];
   contextCompaction?: AISessionContextCompaction;
   externalSessionId?: string;
@@ -393,7 +399,7 @@ export interface DiscoveredAgent {
 }
 
 // Web Search types
-export type WebSearchProviderId = 'tavily' | 'exa' | 'bocha' | 'zhipu' | 'searxng';
+export type WebSearchProviderId = 'tavily' | 'exa' | 'bocha' | 'deepseek' | 'zhipu' | 'searxng';
 
 export interface WebSearchConfig {
   providerId: WebSearchProviderId;
@@ -407,6 +413,7 @@ export const WEB_SEARCH_PROVIDER_PRESETS: Record<WebSearchProviderId, { name: st
   tavily: { name: 'Tavily', defaultApiHost: 'https://api.tavily.com', requiresApiKey: true },
   exa: { name: 'Exa', defaultApiHost: 'https://api.exa.ai', requiresApiKey: true },
   bocha: { name: 'Bocha', defaultApiHost: 'https://api.bochaai.com', requiresApiKey: true },
+  deepseek: { name: 'DeepSeek', defaultApiHost: 'https://api.deepseek.com', requiresApiKey: true },
   zhipu: { name: 'Zhipu', defaultApiHost: 'https://open.bigmodel.cn/api/paas/v4', requiresApiKey: true },
   searxng: { name: 'SearXNG', defaultApiHost: '', requiresApiKey: false },
 };
@@ -436,7 +443,7 @@ export interface AISettings {
   commandBlocklist: string[];    // global command blocklist patterns
   commandTimeout: number;        // seconds, default 60
   responseIdleTimeout: number;   // seconds without response data, default 120
-  maxIterations: number;         // doom loop prevention, default 20
+  maxIterations: number;         // doom loop prevention, default 200
   toolOutputMaxChars?: number;   // inline tool result character cap for built-in AI, default 24000
   webSearchConfig?: WebSearchConfig;
 }
@@ -452,6 +459,8 @@ export const DEFAULT_COMMAND_TIMEOUT_SECONDS = 60;
 export const MAX_COMMAND_TIMEOUT_SECONDS = 24 * 60 * 60;
 export const DEFAULT_RESPONSE_IDLE_TIMEOUT_SECONDS = 2 * 60;
 export const MAX_RESPONSE_IDLE_TIMEOUT_SECONDS = 24 * 60 * 60;
+export const DEFAULT_MAX_ITERATIONS = 200;
+export const MAX_MAX_ITERATIONS = 1000;
 
 export function normalizeCommandTimeoutSeconds(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_COMMAND_TIMEOUT_SECONDS;
@@ -461,6 +470,11 @@ export function normalizeCommandTimeoutSeconds(value: number): number {
 export function normalizeResponseIdleTimeoutSeconds(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_RESPONSE_IDLE_TIMEOUT_SECONDS;
   return Math.min(MAX_RESPONSE_IDLE_TIMEOUT_SECONDS, Math.max(1, value));
+}
+
+export function normalizeMaxIterations(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_MAX_ITERATIONS;
+  return Math.min(MAX_MAX_ITERATIONS, Math.max(1, Math.floor(value)));
 }
 
 export interface ProviderPreset {

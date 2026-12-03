@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { DirectoryPickerError, directoryParent, filterDirectories, isDirectoryPath, type DirectoryEntry, type DirectoryPickerErrorCode } from '../../domain/directoryPicker';
+import { DirectoryPickerError, filterDirectories, type DirectoryEntry, type DirectoryPickerErrorCode } from '../../domain/directoryPicker';
+import { parentDirectoryPath } from '../../domain/directoryPath';
+import { resolveComposeDirectoryDisplay, type ComposeDirectoryDisplay } from '../../domain/composeDirectoryDisplay';
 import { terminalCwdStore } from './terminalCwdStore';
 import { getTerminalDirectory, observeTerminalDirectory, subscribeTerminalDirectories } from './terminalDirectoryRegistry';
 
 export function useComposeDirectoryPicker(sessionId: string) {
   const controller = useSyncExternalStore(subscribeTerminalDirectories, () => getTerminalDirectory(sessionId), () => null);
   const pathFlavor = controller?.target.pathFlavor ?? 'posix';
-  useSyncExternalStore(terminalCwdStore.subscribe, terminalCwdStore.getVersion, terminalCwdStore.getVersion);
-  const [confirmed, setConfirmed] = useState(false);
-  const observedCwd = terminalCwdStore.getCwd(sessionId);
-  const cwd = controller && isDirectoryPath(observedCwd, pathFlavor)
-    && (confirmed || controller.hasConfirmedCwd() || (pathFlavor === 'posix' && terminalCwdStore.getSource(sessionId) === 'osc7'))
-    ? observedCwd : null;
+  const subscribeCwd = controller?.subscribeCwd ?? terminalCwdStore.subscribe;
+  const getCurrentCwd = useCallback(() => controller?.getConfirmedCwd() ?? null, [controller]);
+  const cwd = useSyncExternalStore(subscribeCwd, getCurrentCwd, () => null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [showHidden, setShowHidden] = useState(false);
   const [entries, setEntries] = useState<DirectoryEntry[]>([]);
-  const [home, setHome] = useState<string | null>(null);
+  const [homeResult, setHomeResult] = useState<{ sessionId: string; controller: typeof controller; value: string | null } | null>(null);
+  const home = homeResult?.sessionId === sessionId && homeResult.controller === controller ? homeResult.value : null;
+  const setHome = useCallback((value: string | null) => setHomeResult({ sessionId, controller, value }), [sessionId, controller]);
+  // Controller identity scopes the display to one connected shell generation.
+  const displayCache = useRef<{ sessionId: string; controller: typeof controller; value: ComposeDirectoryDisplay | null } | null>(null);
+  const previousDisplay = displayCache.current?.sessionId === sessionId && displayCache.current.controller === controller
+    ? displayCache.current.value : null;
+  const display = resolveComposeDirectoryDisplay(previousDisplay, cwd, home, pathFlavor);
+  useEffect(() => { displayCache.current = { sessionId, controller, value: display }; }, [sessionId, controller, display]);
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const listingBase = useRef<string | null>(null);
@@ -35,23 +42,23 @@ export function useComposeDirectoryPicker(sessionId: string) {
     const stopObserving = observeTerminalDirectory(sessionId);
     lifetime.current = new AbortController();
     sending.current = false;
-    setConfirmed(false); setOpen(false); setPending(false); setLoading(false); setHome(null); setError(null); setEntries([]);
+    setOpen(false); setPending(false); setLoading(false); setHome(null); setError(null); setEntries([]);
     listingBase.current = null;
     listingRevision.current = null;
     if (controller) void Promise.all([controller.refresh(), controller.home()]).then(([, nextHome]) => {
-      if (generation.current === id) { setConfirmed(true); setHome(nextHome); }
+      if (generation.current === id) setHome(nextHome);
     }).catch(failure => { if (generation.current === id) report(failure, 'unknown'); });
     return () => {
       generation.current = id + 1;
       lifetime.current.abort(); read.current?.abort(); stopObserving();
     };
-  }, [sessionId, controller, report]);
+  }, [sessionId, controller, report, setHome]);
 
   const refresh = useCallback(async () => {
     if (!controller) { setError('unavailable'); return; }
     const id = generation.current;
     setError(null);
-    try { await controller.refresh(); if (generation.current === id) setConfirmed(true); }
+    try { await controller.refresh(); }
     catch (failure) { if (generation.current === id) report(failure, 'unknown'); }
   }, [controller, report]);
 
@@ -67,7 +74,7 @@ export function useComposeDirectoryPicker(sessionId: string) {
       for (let attempt = 0; attempt < 3; attempt++) {
         const revision = terminalCwdStore.getSessionRevision(sessionId);
         const result = await controller.list(cwd, task.signal);
-        if (task.signal.aborted || id !== generation.current || terminalCwdStore.getCwd(sessionId) !== cwd) return;
+        if (task.signal.aborted || id !== generation.current || getCurrentCwd() !== cwd) return;
         if (terminalCwdStore.getSessionRevision(sessionId) !== revision) continue;
         listingBase.current = cwd; listingRevision.current = revision; setEntries(result.entries); setHome(result.home);
         return;
@@ -76,7 +83,7 @@ export function useComposeDirectoryPicker(sessionId: string) {
     } catch (failure) {
       if (!task.signal.aborted && id === generation.current) report(failure, 'readFailed');
     } finally { if (!task.signal.aborted && id === generation.current) setLoading(false); }
-  }, [controller, cwd, report, sessionId]);
+  }, [controller, cwd, getCurrentCwd, report, sessionId, setHome]);
 
   useEffect(() => {
     if (!cwd) {
@@ -87,13 +94,13 @@ export function useComposeDirectoryPicker(sessionId: string) {
     }
     if (open) { setQuery(''); void load(); }
     return () => { read.current?.abort(); };
-  }, [open, load, cwd]);
+  }, [open, load, cwd, setHome]);
 
   const change = useCallback(async (path: string) => {
     if (!controller) { setError('unavailable'); return; }
     if (sending.current) return;
-    if (!cwd || terminalCwdStore.getCwd(sessionId) !== cwd
-      || (path !== directoryParent(cwd, pathFlavor) && (listingBase.current !== cwd
+    if (!cwd || getCurrentCwd() !== cwd
+      || (path !== parentDirectoryPath(cwd, pathFlavor) && (listingBase.current !== cwd
         || listingRevision.current !== terminalCwdStore.getSessionRevision(sessionId)))) { setError('unavailable'); return; }
     sending.current = true; setPending(true); setError(null);
     const id = generation.current;
@@ -105,13 +112,14 @@ export function useComposeDirectoryPicker(sessionId: string) {
     finally {
       if (id === generation.current) { sending.current = false; setPending(false); }
     }
-  }, [controller, report, cwd, sessionId, pathFlavor]);
+  }, [controller, report, cwd, sessionId, pathFlavor, getCurrentCwd]);
 
   const filtered = useMemo(() => filterDirectories(entries, query, showHidden), [entries, query, showHidden]);
-  const cwdError = controller?.getCwdError() ?? null;
-  const waitsForCwd = error === 'unknown' || error === 'integrationUnavailable' || error === 'cmdIntegrationUnavailable' || error === 'nonFilesystem';
-  return { cwd, home, pathFlavor, open, setOpen, query, setQuery, showHidden, setShowHidden, entries: filtered,
-    parent: cwd ? directoryParent(cwd, pathFlavor) : null, loading, pending,
+  const cwdError = useSyncExternalStore(subscribeCwd, () => controller?.getCwdError() ?? null, () => null);
+  const waitsForCwd = error === 'unknown' || error === 'integrationUnavailable' || error === 'cmdIntegrationUnavailable'
+    || error === 'gitBashIntegrationUnavailable' || error === 'wslIntegrationUnavailable' || error === 'cygwinIntegrationUnavailable' || error === 'nonFilesystem';
+  return { cwd, home, display, pathFlavor, open, setOpen, query, setQuery, showHidden, setShowHidden, entries: filtered,
+    parent: cwd ? parentDirectoryPath(cwd, pathFlavor) : null, loading, pending,
     error: cwdError ?? (cwd && waitsForCwd ? null : error),
     available: !!controller?.capabilities.listDirectories && !!controller.capabilities.changeDirectory && !!controller.capabilities.confirmChange,
     refresh, reload: load, change };

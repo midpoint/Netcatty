@@ -30,6 +30,8 @@ import {
   VaultArtifactNavigationProvider,
   type VaultArtifactNavSection,
 } from './toolArtifacts/VaultArtifactNavigationContext';
+import { parseRemoteDesktopToolArtifact } from './toolArtifacts/remoteDesktopToolArtifact';
+import { RemoteDesktopArtifactToolResult } from './toolArtifacts/RemoteDesktopArtifactToolResult';
 import { parseTerminalToolArtifact } from './toolArtifacts/terminalToolArtifact';
 import { TerminalArtifactToolResult } from './toolArtifacts/TerminalArtifactToolResult';
 import {
@@ -38,6 +40,8 @@ import {
 } from './toolArtifacts/toolArtifactNames';
 import { parseVaultToolArtifact } from './toolArtifacts/vaultToolArtifact';
 import { VaultArtifactToolResult } from './toolArtifacts/VaultArtifactToolResult';
+import { parsePluginToolArtifact } from './toolArtifacts/pluginToolArtifact';
+import { PluginArtifactToolResult } from './toolArtifacts/PluginArtifactToolResult';
 import type { Host, Snippet, VaultNote } from '../../types';
 import {
   onApprovalRequest,
@@ -63,6 +67,7 @@ import {
 } from '../../infrastructure/ai/shared/codebuddyElicitations';
 import {
   buildGrantsFromApproval,
+  isFreshApprovalOnlyCapability,
   resolveCapabilityId,
 } from '../../infrastructure/ai/harness/permissionGrants';
 import {
@@ -278,6 +283,12 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       return;
     }
     const capabilityId = request.capabilityId ?? resolveCapabilityId(request.toolName);
+    if (isFreshApprovalOnlyCapability(capabilityId)) {
+      resolveApproval(toolCallId, true);
+      setPendingApprovals(prev => { const m = new Map(prev); m.delete(toolCallId); return m; });
+      setResolvedApprovals(prev => new Map(prev).set(toolCallId, true));
+      return;
+    }
     const persistGrants = buildGrantsFromApproval(capabilityId, request.args, request.chatSessionId);
     resolveApproval(toolCallId, { approved: true, persistGrants });
     setPendingApprovals(prev => { const m = new Map(prev); m.delete(toolCallId); return m; });
@@ -536,6 +547,8 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
         : resolved === false
           ? "denied" as const
           : undefined;
+    const effectiveCapabilityId = pendingRequest?.capabilityId ?? resolveCapabilityId(toolCall.name);
+    const allowAlways = pendingRequest?.allowSession !== false && !isFreshApprovalOnlyCapability(effectiveCapabilityId);
     return [(
       <div key={toolCall.id} className="px-2 py-1.5">
         <ToolCall
@@ -546,12 +559,12 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
           approvalStatus={approvalStatus}
           approvalId={isPending ? toolCall.id : undefined}
           onApproveOnce={() => handleApproveOnce(toolCall.id)}
-          onAlwaysAllow={() => handleAlwaysAllow(toolCall.id, pendingRequest ?? {
+          onAlwaysAllow={allowAlways ? () => handleAlwaysAllow(toolCall.id, pendingRequest ?? {
             toolCallId: toolCall.id,
             toolName: toolCall.name,
             args: toolCall.arguments ?? {},
             chatSessionId: activeSessionId ?? undefined,
-          })}
+          }) : undefined}
           onReject={() => handleReject(toolCall.id)}
         />
       </div>
@@ -609,7 +622,35 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
               && displayedMessages[end].role === "assistant";
 
             const renderToolResultItem = (item: typeof toolResults[number]) => {
+              const pluginArtifact = parsePluginToolArtifact(item.name, item.content, item.isError);
+              if (pluginArtifact) {
+                return (
+                  <PluginArtifactToolResult
+                    key={item.toolCallId}
+                    artifact={pluginArtifact}
+                  />
+                );
+              }
               const artifactToolName = item.artifactToolName ?? item.name;
+              const remoteDesktopArtifact = parseRemoteDesktopToolArtifact(
+                artifactToolName,
+                item.content,
+                item.args,
+                item.isError,
+              );
+              if (remoteDesktopArtifact) {
+                return (
+                  <RemoteDesktopArtifactToolResult
+                    key={item.toolCallId}
+                    artifact={remoteDesktopArtifact}
+                    toolName={artifactToolName}
+                    args={item.args}
+                    result={item.content}
+                    isError={item.isError}
+                    onOpenImagePreview={openPreview}
+                  />
+                );
+              }
               const terminalArtifact = parseTerminalToolArtifact(artifactToolName, item.content);
               if (terminalArtifact) {
                 return (
@@ -654,6 +695,31 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
               return (
                 <div key={`tool-group-${message.id}`} className="py-0.5">
                   {renderToolResultItem(toolResults[0])}
+                </div>
+              );
+            }
+
+            const pluginArtifactItems = toolResults
+              .map((item) => ({ item, artifact: parsePluginToolArtifact(item.name, item.content, item.isError) }))
+              .filter((entry): entry is { item: typeof toolResults[number]; artifact: NonNullable<ReturnType<typeof parsePluginToolArtifact>> } => entry.artifact !== null);
+            const nonPluginItems = toolResults.filter(
+              (item) => parsePluginToolArtifact(item.name, item.content, item.isError) === null,
+            );
+
+            if (pluginArtifactItems.length > 0) {
+              return (
+                <div key={`tool-group-${message.id}`} className="space-y-2 py-0.5">
+                  {nonPluginItems.length > 0 && (
+                    <ToolCallGroup
+                      count={nonPluginItems.length}
+                      defaultExpanded={!hasAssistantAfter}
+                    >
+                      {nonPluginItems.map(renderToolResultItem)}
+                    </ToolCallGroup>
+                  )}
+                  {pluginArtifactItems.map(({ item, artifact }) => (
+                    <PluginArtifactToolResult key={item.toolCallId} artifact={artifact} />
+                  ))}
                 </div>
               );
             }
@@ -898,7 +964,12 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                     approvalStatus={'pending'}
                     approvalId={id}
                     onApproveOnce={() => handleApproveOnce(id)}
-                    onAlwaysAllow={() => handleAlwaysAllow(id, req)}
+                    onAlwaysAllow={
+                      req.allowSession === false
+                      || isFreshApprovalOnlyCapability(req.capabilityId ?? resolveCapabilityId(req.toolName))
+                        ? undefined
+                        : () => handleAlwaysAllow(id, req)
+                    }
                     onReject={() => handleReject(id)}
                   />
                 </div>
