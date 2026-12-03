@@ -742,6 +742,14 @@ function handleGrokAcpMessage(message, { emitter, state, pending, onPromptComple
   const method = String(message.method || "");
   const params = message.params && typeof message.params === "object" ? message.params : {};
 
+  if (method === "_x.ai/exit_plan_mode") {
+    const id = message.id;
+    if (id == null || typeof state.writeResponse !== "function"
+      || state.planReviewRequests?.has(id)) return;
+    state.planReviewRequests?.add(id);
+    return reviewGrokPlan(id, params, state);
+  }
+
   if (method === "session/update" || method === "x.ai/session/update") {
     // session/load may re-broadcast historical agent_message_chunk events for
     // client UI rebuild. Those must not be written into the *current* Netcatty
@@ -778,6 +786,22 @@ function handleGrokAcpMessage(message, { emitter, state, pending, onPromptComple
     }
     return;
   }
+  // Unsupported reverse requests must not leave Grok waiting for a response.
+  // Notifications have no id and remain safe to ignore.
+  if (method && message.id != null) state.writeUnsupportedMethod?.(message.id);
+}
+
+async function reviewGrokPlan(id, params, state) {
+  const isActive = () => !state.planReviewSignal?.aborted && !state.failed && !state.turnCompleted;
+  let approved = false;
+  if (isActive() && state.acceptUpdates === true && state.sessionId
+    && params.sessionId === state.sessionId && typeof params.toolCallId === "string"
+    && typeof params.planContent === "string" && params.planContent.trim()) {
+    try {
+      approved = await state.requestPlanReview?.(params.planContent) === true;
+    } catch { /* No review channel, no approval. */ }
+  }
+  if (isActive()) state.writeResponse(id, { outcome: approved ? "approved" : "cancelled" });
 }
 
 /**
@@ -885,11 +909,14 @@ async function runGrokAcpTurn({
   resumeSessionId,
   historySeed,
   injectedMcpServers,
+  chatSessionId,
+  requestApprovalFromRenderer,
   emitter,
   signal,
   spawnImpl,
   abortGraceMs = GROK_ACP_ABORT_GRACE_MS,
   forceKillImpl,
+  requestUserForm,
   // inject for tests: skip real spawn
   rpcClientFactory,
   assertSessionValid,
@@ -909,6 +936,10 @@ async function runGrokAcpTurn({
     permissionMode,
     toolIntegrationMode,
   });
+  const planReviewLifetime = new AbortController();
+  const planReviewSignal = signal
+    ? AbortSignal.any([signal, planReviewLifetime.signal])
+    : planReviewLifetime.signal;
 
   const state = {
     sessionId: resumeSessionId || null,
@@ -922,6 +953,16 @@ async function runGrokAcpTurn({
     // Suppress session/load history replay until session/prompt starts.
     acceptUpdates: false,
     autoAllowPermissions: String(permissionMode || "confirm").toLowerCase() !== "observer",
+    planReviewRequests: new Set(),
+    planReviewSignal,
+    requestPlanReview: chatSessionId && typeof requestApprovalFromRenderer === "function"
+      && String(permissionMode || "confirm").toLowerCase() !== "observer"
+      ? (plan) => requestApprovalFromRenderer("Grok plan review", { plan }, chatSessionId, {
+        interactionKind: "plan-review",
+        requireFreshApproval: true,
+        signal: planReviewSignal,
+      })
+      : undefined,
     promptRequestId: null,
     writeResponse: null,
   };
@@ -968,6 +1009,7 @@ async function runGrokAcpTurn({
         emitter.emitError(formatGrokErrorForUser(err?.message || String(err)));
       }
     }
+    planReviewLifetime.abort();
     return { sessionId: state.sessionId, runtime: "acp" };
   }
 
@@ -1015,6 +1057,10 @@ async function runGrokAcpTurn({
     });
   }
 
+  const questionLifetime = new AbortController();
+  const questionSignal = signal ? AbortSignal.any([signal, questionLifetime.signal]) : questionLifetime.signal;
+  const questionRequests = new Set();
+
   const writeLine = (line) => {
     const stdin = child?.stdin;
     if (!stdin || stdin.destroyed || stdin.writable === false) return;
@@ -1030,11 +1076,30 @@ async function runGrokAcpTurn({
   state.writeResponse = (id, result) => {
     writeLine(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
   };
+  state.writeUnsupportedMethod = (id) => {
+    const error = { code: -32601, message: "Unsupported Grok ACP client request" };
+    writeLine(`${JSON.stringify({ jsonrpc: "2.0", id, error })}\n`);
+  };
 
   rpc = createJsonRpcClient({
     write: writeLine,
     onMessage: (message, pending) => {
       if (signal?.aborted) return;
+      if (message?.method === "_x.ai/ask_user_question") {
+        const { id, params } = message;
+        if (id == null || questionRequests.has(id)) return;
+        questionRequests.add(id);
+        const canRoute = state.acceptUpdates && state.sessionId
+          && params?.sessionId === state.sessionId && typeof params.toolCallId === "string";
+        const ask = canRoute && requestUserForm
+          ? (form, validateContent) => requestUserForm(form, questionSignal, validateContent) : undefined;
+        void require("./grokQuestion.cjs").replyToGrokQuestion(params, ask)
+          .catch(() => ({ outcome: "cancelled" }))
+          .then(result => {
+            if (!questionSignal.aborted && !state.failed && !state.turnCompleted) state.writeResponse(id, result);
+          });
+        return;
+      }
       handleGrokAcpMessage(message, {
         emitter,
         state,
@@ -1189,11 +1254,13 @@ async function runGrokAcpTurn({
       ));
     }
   } finally {
+    planReviewLifetime.abort();
     try { child.stdin?.end(); } catch { /* ignore */ }
     // Give the process a moment to exit cleanly after prompt completes.
     if (!settled && child.exitCode == null && !child.killed) {
       signalProcessTree(child, "SIGTERM", forceKillImpl);
     }
+    questionLifetime.abort();
     await closePromise;
     abortGuard?.dispose();
   }
