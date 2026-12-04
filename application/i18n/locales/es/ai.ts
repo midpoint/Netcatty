@@ -1,9 +1,20 @@
 import type { Messages } from '../types';
 
 export const esAiMessages: Messages = {
+  'ai.grok.chooseModeAndSend': 'Elegir el modo de Grok y enviar…',
   'ai.chat.iterationLimitReached': 'Se alcanzó el límite del bucle de herramientas ({limit} iteraciones). Puedes continuar en este chat. Las tareas de terminal en ejecución no se detienen.',
   'ai.chat.continue': 'Continuar',
   'ai.chat.attachmentContentUnavailable': 'Contenido no disponible en este dispositivo',
+  'ai.chat.deliveredTextFile.source': 'Texto incluido en esta respuesta',
+  'ai.chat.deliveredTextFile.preview': 'Vista previa',
+  'ai.chat.deliveredTextFile.hidePreview': 'Ocultar vista previa',
+  'ai.chat.deliveredTextFile.save': 'Guardar como',
+  'ai.chat.deliveredTextFile.saving': 'Guardando…',
+  'ai.chat.deliveredTextFile.saved': 'Archivo guardado',
+  'ai.chat.deliveredTextFile.exists': 'El archivo ya existe. Elige otro nombre.',
+  'ai.chat.deliveredTextFile.failed': 'No se pudo guardar el archivo.',
+  'ai.chat.deliveredTextFile.unavailable': 'No se puede guardar en esta ventana.',
+  'ai.chat.deliveredTextFile.previewPartial': 'La vista previa está abreviada. Se guarda el archivo completo.',
   // AI Settings
   'ai.agentSettings': 'Configuración del agente',
   'ai.chat.preparing': 'Preparando…',
@@ -344,6 +355,10 @@ export const esAiMessages: Messages = {
   'ai.grok.userQuestion.title': 'Grok necesita tu respuesta',
   'ai.grok.userQuestion.description': 'Las respuestas no conceden permisos. No incluyas contraseñas ni tokens.',
   'ai.grok.userQuestion.submit': 'Enviar respuestas',
+  'ai.opencode.userQuestion.title': 'OpenCode necesita tu respuesta',
+  'ai.agentQuestions.title': 'Permitir que el agente haga preguntas',
+  'ai.agentQuestions.description': 'Permite que este agente pida detalles durante un turno. Las respuestas no conceden permisos de herramientas.',
+  'ai.agentQuestions.codexDescription': 'Permite que Codex App Server pida detalles en el modo predeterminado. Las respuestas no conceden permisos de herramientas.',
   'ai.grok.runtime.acp.default': 'Predeterminado',
   'ai.grok.runtime.acp.description':
     'Habla con Grok mediante el Protocolo de Cliente de Agente (grok agent stdio). Inyecta el MCP de Netcatty en session/new. Apágalo para usar la ruta original de CLI headless con streaming-json.',

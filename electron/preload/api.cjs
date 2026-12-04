@@ -1795,6 +1795,8 @@ function createPreloadApi(ctx) {
     }),
 
   // Save dialog for file downloads
+  aiChatSaveTextFile: ({ name, content } = {}) =>
+    ipcRenderer.invoke("netcatty:ai:save-chat-text-file", { name, content }),
   showSaveDialog: (defaultPath, filters, directoryOptions) =>
     ipcRenderer.invoke("netcatty:showSaveDialog", { defaultPath, filters, directoryOptions }),
   selectDirectory: (title, defaultPath, directoryOptions) =>
@@ -2292,7 +2294,7 @@ function createPreloadApi(ctx) {
     return ipcRenderer.invoke("netcatty:ai:vault-agent:response", { requestId, result });
   },
   // SDK external agent streaming
-  aiSdkAgentStream: async (requestId, chatSessionId, sdkBackend, prompt, cwd, providerId, model, existingSessionId, historyMessages, images, toolIntegrationMode, defaultTargetSession, userSkillsContext, agentEnv, agentCommand, codexRuntime, permissionMode, codebuddyOptions) => {
+  aiSdkAgentStream: async (requestId, chatSessionId, sdkBackend, prompt, cwd, providerId, model, existingSessionId, historyMessages, images, toolIntegrationMode, defaultTargetSession, userSkillsContext, agentEnv, agentCommand, codexRuntime, permissionMode, codebuddyOptions, chooseGrokMode, allowNativeUserQuestions) => {
     const advanced = codebuddyOptions && typeof codebuddyOptions === "object"
       ? {
           effort: codebuddyOptions.effort,
@@ -2322,6 +2324,8 @@ function createPreloadApi(ctx) {
       agentCommand,
       codexRuntime,
       permissionMode,
+      ...(chooseGrokMode === true ? { chooseGrokMode: true } : {}),
+      ...(allowNativeUserQuestions === true ? { allowNativeUserQuestions: true } : {}),
       ...advanced,
     });
   },

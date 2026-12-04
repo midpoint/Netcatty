@@ -1,9 +1,20 @@
 import type { Messages } from '../types';
 
 export const ruAiMessages: Messages = {
+  'ai.grok.chooseModeAndSend': 'Выбрать режим Grok и отправить…',
   'ai.chat.iterationLimitReached': 'Достигнут лимит цикла инструментов ({limit} итераций). Можно продолжить в этом чате. Запущенные задачи терминала не останавливаются.',
   'ai.chat.continue': 'Продолжить',
   'ai.chat.attachmentContentUnavailable': 'Содержимое недоступно на этом устройстве',
+  'ai.chat.deliveredTextFile.source': 'Текст включён в ответ',
+  'ai.chat.deliveredTextFile.preview': 'Предпросмотр',
+  'ai.chat.deliveredTextFile.hidePreview': 'Скрыть предпросмотр',
+  'ai.chat.deliveredTextFile.save': 'Сохранить как',
+  'ai.chat.deliveredTextFile.saving': 'Сохранение…',
+  'ai.chat.deliveredTextFile.saved': 'Файл сохранён',
+  'ai.chat.deliveredTextFile.exists': 'Файл уже существует. Выберите другое имя.',
+  'ai.chat.deliveredTextFile.failed': 'Не удалось сохранить файл.',
+  'ai.chat.deliveredTextFile.unavailable': 'Сохранение недоступно в этом окне.',
+  'ai.chat.deliveredTextFile.previewPartial': 'Предпросмотр сокращён. Файл сохранится полностью.',
   'ai.chat.contextUsage': 'Контекст: {used} / {max} токенов',
   // AI Settings
   'ai.agentSettings': 'Настройки агента',
@@ -302,6 +313,10 @@ export const ruAiMessages: Messages = {
   'ai.grok.userQuestion.title': 'Grok ждёт вашего ответа',
   'ai.grok.userQuestion.description': 'Ответы не предоставляют разрешений. Не указывайте пароли и токены.',
   'ai.grok.userQuestion.submit': 'Отправить ответы',
+  'ai.opencode.userQuestion.title': 'OpenCode ждёт вашего ответа',
+  'ai.agentQuestions.title': 'Разрешить агенту задавать вопросы',
+  'ai.agentQuestions.description': 'Агент сможет запрашивать уточнения во время диалога. Ответы не дают разрешений на использование инструментов.',
+  'ai.agentQuestions.codexDescription': 'Codex App Server сможет запрашивать уточнения в режиме по умолчанию. Ответы не дают разрешений на использование инструментов.',
   'ai.grok.runtime.acp.default': 'По умолчанию',
   'ai.grok.runtime.acp.description':
     'Подключение к Grok через Agent Client Protocol (grok agent stdio). Netcatty MCP внедряется в session/new. Выключите, чтобы использовать исходный headless streaming-json CLI.',

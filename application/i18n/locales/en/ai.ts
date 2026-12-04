@@ -1,9 +1,20 @@
 import type { Messages } from '../types';
 
 export const enAiMessages: Messages = {
+  'ai.grok.chooseModeAndSend': 'Choose Grok mode and send…',
   'ai.chat.iterationLimitReached': 'Tool-loop limit ({limit} iterations) reached. You can continue in this chat. Running terminal jobs are not stopped.',
   'ai.chat.continue': 'Continue',
   'ai.chat.attachmentContentUnavailable': 'Content not available on this device',
+  'ai.chat.deliveredTextFile.source': 'Text included in this reply',
+  'ai.chat.deliveredTextFile.preview': 'Preview',
+  'ai.chat.deliveredTextFile.hidePreview': 'Hide preview',
+  'ai.chat.deliveredTextFile.save': 'Save as',
+  'ai.chat.deliveredTextFile.saving': 'Saving…',
+  'ai.chat.deliveredTextFile.saved': 'File saved',
+  'ai.chat.deliveredTextFile.exists': 'That file exists. Choose another name.',
+  'ai.chat.deliveredTextFile.failed': 'Could not save this file.',
+  'ai.chat.deliveredTextFile.unavailable': 'Saving is not available in this window.',
+  'ai.chat.deliveredTextFile.previewPartial': 'Preview is shortened. Saving keeps the full file.',
   // AI Settings
   'ai.agentSettings': 'Agent Settings',
   'ai.chat.preparing': 'Preparing…',
@@ -344,6 +355,10 @@ export const enAiMessages: Messages = {
   'ai.grok.userQuestion.title': 'Grok needs your input',
   'ai.grok.userQuestion.description': 'Answers do not grant permissions. Do not include passwords or tokens.',
   'ai.grok.userQuestion.submit': 'Send answers',
+  'ai.opencode.userQuestion.title': 'OpenCode needs your input',
+  'ai.agentQuestions.title': 'Allow agent questions',
+  'ai.agentQuestions.description': 'Let this agent ask for details during a turn. Answers do not grant tool permissions.',
+  'ai.agentQuestions.codexDescription': 'Let Codex App Server ask for details in default mode. Answers do not grant tool permissions.',
   'ai.grok.runtime.acp.default': 'Default',
   'ai.grok.runtime.acp.description':
     'Talk to Grok over Agent Client Protocol (grok agent stdio). Injects Netcatty MCP on session/new. Turn off to use the original headless streaming-json CLI path.',

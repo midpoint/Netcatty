@@ -1,9 +1,20 @@
 import type { Messages } from '../types';
 
 export const zhCNAiMessages: Messages = {
+  'ai.grok.chooseModeAndSend': '选择 Grok 模式并发送…',
   'ai.chat.iterationLimitReached': '已达到工具循环上限（{limit} 次迭代）。你可以在此对话中继续，正在运行的终端任务不会停止。',
   'ai.chat.continue': '继续',
   'ai.chat.attachmentContentUnavailable': '附件内容未保留在此设备',
+  'ai.chat.deliveredTextFile.source': '文件正文已包含在回复中',
+  'ai.chat.deliveredTextFile.preview': '预览',
+  'ai.chat.deliveredTextFile.hidePreview': '收起预览',
+  'ai.chat.deliveredTextFile.save': '另存为',
+  'ai.chat.deliveredTextFile.saving': '正在保存…',
+  'ai.chat.deliveredTextFile.saved': '文件已保存',
+  'ai.chat.deliveredTextFile.exists': '文件已存在，请另选名称。',
+  'ai.chat.deliveredTextFile.failed': '无法保存该文件。',
+  'ai.chat.deliveredTextFile.unavailable': '此窗口不支持保存。',
+  'ai.chat.deliveredTextFile.previewPartial': '预览已截短，保存时保留完整文件。',
   // AI Settings
   'ai.agentSettings': 'Agent 设置',
   'ai.chat.preparing': '准备中…',
@@ -344,6 +355,10 @@ export const zhCNAiMessages: Messages = {
   'ai.grok.userQuestion.title': 'Grok 正在等待你的回答',
   'ai.grok.userQuestion.description': '回答不会改变权限。请勿填写密码或令牌。',
   'ai.grok.userQuestion.submit': '发送回答',
+  'ai.opencode.userQuestion.title': 'OpenCode 正在等待你的回答',
+  'ai.agentQuestions.title': '允许 Agent 主动提问',
+  'ai.agentQuestions.description': '允许此 Agent 在对话中询问细节。回答不会授予工具权限。',
+  'ai.agentQuestions.codexDescription': '允许 Codex App Server 在默认模式下询问细节。回答不会授予工具权限。',
   'ai.grok.runtime.acp.default': '默认',
   'ai.grok.runtime.acp.description':
     '通过 Agent Client Protocol（grok agent stdio）接入 Grok。在 session/new 注入 Netcatty MCP。关闭后使用原始 headless streaming-json CLI 路径。',

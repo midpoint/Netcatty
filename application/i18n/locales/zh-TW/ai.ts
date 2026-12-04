@@ -1,9 +1,20 @@
 import type { Messages } from '../types';
 
 export const zhTWAiMessages: Messages = {
+  'ai.grok.chooseModeAndSend': '選擇 Grok 模式並傳送…',
   'ai.chat.iterationLimitReached': '已達到工具迴圈上限（{limit} 次迭代）。你可以在此對話中繼續，正在執行的終端工作不會停止。',
   'ai.chat.continue': '繼續',
   'ai.chat.attachmentContentUnavailable': '附件內容未保留在此裝置',
+  'ai.chat.deliveredTextFile.source': '檔案正文已包含在回覆中',
+  'ai.chat.deliveredTextFile.preview': '預覽',
+  'ai.chat.deliveredTextFile.hidePreview': '收起預覽',
+  'ai.chat.deliveredTextFile.save': '另存為',
+  'ai.chat.deliveredTextFile.saving': '正在儲存…',
+  'ai.chat.deliveredTextFile.saved': '檔案已儲存',
+  'ai.chat.deliveredTextFile.exists': '檔案已存在，請另選名稱。',
+  'ai.chat.deliveredTextFile.failed': '無法儲存此檔案。',
+  'ai.chat.deliveredTextFile.unavailable': '此視窗不支援儲存。',
+  'ai.chat.deliveredTextFile.previewPartial': '預覽已截短，儲存時保留完整檔案。',
   // AI Settings
   'ai.agentSettings': 'Agent 設定',
   'ai.chat.preparing': '準備中…',
@@ -344,6 +355,10 @@ export const zhTWAiMessages: Messages = {
   'ai.grok.userQuestion.title': 'Grok 正在等待你的回答',
   'ai.grok.userQuestion.description': '回答不會變更權限。請勿填寫密碼或權杖。',
   'ai.grok.userQuestion.submit': '傳送回答',
+  'ai.opencode.userQuestion.title': 'OpenCode 正在等待你的回答',
+  'ai.agentQuestions.title': '允許 Agent 主動提問',
+  'ai.agentQuestions.description': '允許此 Agent 在對話中詢問細節。回答不會授予工具權限。',
+  'ai.agentQuestions.codexDescription': '允許 Codex App Server 在預設模式下詢問細節。回答不會授予工具權限。',
   'ai.grok.runtime.acp.default': '預設',
   'ai.grok.runtime.acp.description':
     '透過 Agent Client Protocol（grok agent stdio）接入 Grok。在 session/new 注入 Netcatty MCP。關閉後使用原始 headless streaming-json CLI 路徑。',
