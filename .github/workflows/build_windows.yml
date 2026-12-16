@@ -7,7 +7,7 @@ on:
   schedule:
     # Every 6 hours (UTC). The sync check itself is cheap; the Windows
     # build below is skipped when upstream has not changed.
-    - cron: "0 */6 * * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
